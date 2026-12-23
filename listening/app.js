@@ -629,11 +629,11 @@ function periodBar(p, view) {
     </div>`;
 }
 
-function delta(now, before) {
+function delta(now, before, show = num) {
     if (!before) return '';
     const diff = now - before;
     if (!diff) return '<span class="delta">same</span>';
-    return `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${num(Math.abs(diff))}<span class="sr"> ${diff > 0 ? 'more' : 'fewer'}</span></span>`;
+    return `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${show(Math.abs(diff))}<span class="sr"> ${diff > 0 ? 'more' : 'fewer'}</span></span>`;
 }
 
 function overview() {
@@ -650,20 +650,21 @@ function overview() {
         ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}</span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
-    const { cols, unit } = buckets(p.from, p.to, span(...r));
-    const elapsed = cols.length - (unit === 'day' ? cols.filter((c, i) => plusDays(p.from, i) > new Date()).length : 0);
+    const { cols } = buckets(p.from, p.to, span(...r));
+    const days = Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY));
     const best = cols.reduce((a, b) => b.n > a.n ? b : a);
-    const summary = (time ? `About ${duration(time)} of listening, ${duration(time / Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY)))} a day. ` : '') + (unit === 'day'
-        ? `Around ${num(Math.round(now.plays / Math.max(1, elapsed)))} plays a day, most ${best.full} (${num(best.n)}).`
-        : `Most plays were ${best.full} (${num(best.n)}).`);
+    const timeBefore = before && listened(before.seconds, before.timed, before.plays);
+    const [, big, unit] = duration(time).match(/^([\d,]+(?: hr \d+)?) (.+)$/);
+    const summary = `Busiest: ${best.full.replace(/^(on|in) /, '')}, ${plays(best.n)}`;
     const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
     return `${latest}${periodBar(p, 'overview')}
     <section><h2>Plays over time</h2>
-        <p class="total"><strong>${num(now.plays)}</strong> plays ${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
+        <div class="totals"><p class="total"><strong>${num(now.plays)}</strong> plays<small>${num(Math.round(now.plays / days))} a day</small>${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
+        ${time ? `<p class="total"><strong>${big}</strong> ${unit}<small>${duration(time / days)} a day</small>${timeBefore ? delta(time, timeBefore, duration) : ''}</p>` : ''}</div>
         ${columns(cols, summary)}
-        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(Math.round(now.plays / Math.round((p.to - p.from) / 864e5)), 'Plays a day') : fig(discovered, 'New artists', discoveredBefore)}</dl>
+        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(days, 'Days') : fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
     </section>
     <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6))}</section>
