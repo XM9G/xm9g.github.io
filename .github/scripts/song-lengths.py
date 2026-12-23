@@ -49,9 +49,8 @@ def get(url):
         except urllib.error.HTTPError as err:
             if err.code not in (429, 500, 502, 503, 504):
                 raise
-        except (urllib.error.URLError, TimeoutError):
-            if attempt == 3:
-                raise
+        except (OSError, ValueError):
+            pass  # dropped connection, timeout or half an answer
         time.sleep(3 * (attempt + 1))
     raise Busy(host)
 
