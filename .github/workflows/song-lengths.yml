@@ -1,0 +1,38 @@
+name: Song lengths
+
+# Looks up the length of any new songs once a day for /listening/
+on:
+  schedule:
+    - cron: '23 17 * * *'
+  workflow_dispatch:
+    inputs:
+      retry:
+        description: Try the songs nobody knew again
+        type: boolean
+
+permissions:
+  contents: write
+  pages: write
+
+concurrency: song-lengths
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 .github/scripts/song-lengths.py ${{ inputs.retry && '--retry' || '' }}
+      - name: Save new lengths
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git add listening/lengths.json
+          git diff --cached --quiet && exit 0
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m 'Add new song lengths'
+          git pull --rebase
+          git push
+          # a push made by an action doesn't rebuild the site by itself
+          gh api -X POST "repos/$GITHUB_REPOSITORY/pages/builds"

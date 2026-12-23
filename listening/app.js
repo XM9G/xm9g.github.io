@@ -139,6 +139,20 @@ async function fetchNew() {
     return true;
 }
 
+/* ---------- song lengths ----------
+   Maloja rarely knows them, so lengths.json fills the gaps. A daily job keeps it up to date
+   (.github/scripts/song-lengths.py). Maloja's time for a play is when it started. */
+
+let LENGTHS = {};
+const gotLengths = fetch('lengths.json').then(r => r.ok ? r.json() : {}).then(l => { LENGTHS = l; }).catch(() => { });
+const lengthOf = i => { const t = DB.tracks[DB.refs[i]]; return t.length || LENGTHS[t.key] || 0; };
+// quiet between play i and the one before it, from when that one ended
+const silence = i => Math.max(0, DB.times[i] - DB.times[i - 1] - lengthOf(i - 1));
+// how much of play i was heard: all of it, unless something else came on first
+const heard = i => i + 1 < DB.times.length ? Math.min(lengthOf(i), DB.times[i + 1] - DB.times[i]) : lengthOf(i);
+// over many plays, the ones with no known length count as an average one
+const listened = (seconds, timed, n) => timed > n / 2 ? seconds / timed * n : 0;
+
 /* ---------- dates and periods ---------- */
 
 const DAY = 86400000;
@@ -166,7 +180,7 @@ function ago(d) {
 }
 
 function duration(sec) {
-    const h = Math.floor(sec / 3600), m = Math.round(sec % 3600 / 60);
+    const mins = Math.round(sec / 60), h = Math.floor(mins / 60), m = mins % 60;
     return h >= 10 ? `${num(Math.round(sec / 3600))} hr` : h ? `${h} hr ${m} min` : `${m} min`;
 }
 
@@ -223,14 +237,16 @@ function previousRange(p) {
 function tally([a, b]) {
     const out = { artist: new Map(), album: new Map(), track: new Map(), seconds: 0, timed: 0, plays: b - a };
     const perTrack = new Map();
-    for (let i = a; i < b; i++) perTrack.set(DB.refs[i], (perTrack.get(DB.refs[i]) || 0) + 1);
+    for (let i = a; i < b; i++) {
+        perTrack.set(DB.refs[i], (perTrack.get(DB.refs[i]) || 0) + 1);
+        if (lengthOf(i)) { out.seconds += heard(i); out.timed++; }
+    }
     const add = (map, k, n) => map.set(k, (map.get(k) || 0) + n);
     for (const [ref, n] of perTrack) {
         const t = DB.tracks[ref];
         add(out.track, t.key, n);
         if (t.album) add(out.album, t.album.key, n);
         credited(t).forEach(x => add(out.artist, x, n));
-        if (t.length) { out.seconds += t.length * n; out.timed += n; }
     }
     return out;
 }
@@ -609,7 +625,7 @@ function overview() {
     const last = DB.times.length - 1, t = DB.tracks[DB.refs[last]];
     const discovered = [...firstPlays().values()].filter(i => i >= r[0] && i < r[1]).length;
     const discoveredBefore = pr ? [...firstPlays().values()].filter(i => i >= pr.range[0] && i < pr.range[1]).length : 0;
-    const time = now.timed > now.plays / 2 ? now.seconds / now.timed * now.plays : 0;
+    const time = listened(now.seconds, now.timed, now.plays);
 
     const latest = `<a class="latest" href="${link('track', t.key)}">${art('track', t.key, 'big')}
         <span><span class="label">Last played, <span id="ago">${ago(playDate(last))}</span></span>
@@ -620,9 +636,9 @@ function overview() {
     const { cols, unit } = buckets(p.from, p.to, span(...r));
     const elapsed = cols.length - (unit === 'day' ? cols.filter((c, i) => plusDays(p.from, i) > new Date()).length : 0);
     const best = cols.reduce((a, b) => b.n > a.n ? b : a);
-    const summary = (time ? `About ${duration(time)} of music. ` : '') + (unit === 'day'
-        ? `Around ${num(Math.round(now.plays / Math.max(1, elapsed)))} a day. Most were ${best.full} (${num(best.n)}).`
-        : `Most were ${best.full} (${num(best.n)}).`);
+    const summary = (time ? `About ${duration(time)} of listening, ${duration(time / Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY)))} a day. ` : '') + (unit === 'day'
+        ? `Around ${num(Math.round(now.plays / Math.max(1, elapsed)))} plays a day, most ${best.full} (${num(best.n)}).`
+        : `Most plays were ${best.full} (${num(best.n)}).`);
     const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
@@ -669,7 +685,7 @@ function chartsView() {
 const GAP = 30 * 60;
 let playsEnd = 0;
 // does the listening that reached play i carry on from the one before it?
-const carriesOn = i => i > 0 && i < DB.times.length && DB.times[i] - DB.times[i - 1] <= GAP;
+const carriesOn = i => i > 0 && i < DB.times.length && silence(i) <= GAP;
 // more: there are already newer plays on the page above these
 function playList(end, count, more = false) {
     const start = Math.max(0, end - count);
@@ -762,7 +778,7 @@ function habits() {
         grid[weekday(d)][d.getHours()]++;
         rep = i > r[0] && DB.refs[i] === DB.refs[i - 1] ? rep + 1 : 1;
         if (rep > repeat.n) { repeat.n = rep; repeat.ref = DB.refs[i]; }
-        if (i > r[0] && DB.times[i] - DB.times[i - 1] > GAP) from = i;
+        if (i > r[0] && !carriesOn(i)) from = i;
         if (i - from + 1 > sit.n) { sit.n = i - from + 1; sit.from = from; sit.to = i; }
     }
     const byDay = grid.map(h => h.reduce((a, b) => a + b)), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, g) => a + g[h], 0));
@@ -797,7 +813,7 @@ function habits() {
         ${fact('Longest streak', `${st.best} ${st.best === 1 ? 'day' : 'days'}`, `up to ${longDate(st.bestEnd)}`)}
         ${fact('Streak right now', live ? `${live} ${live === 1 ? 'day' : 'days'}` : 'None')}
         ${fact('Busiest day', plays(busiest[1]), day(busiest[0]))}
-        ${fact('Longest sitting', duration(DB.times[sit.to] - DB.times[sit.from] + (DB.tracks[DB.refs[sit.to]].length || 0)), `${plays(sit.n)}, ${day(ymd(playDate(sit.from)))}`)}
+        ${fact('Longest sitting', duration(DB.times[sit.to] - DB.times[sit.from] + lengthOf(sit.to)), `${plays(sit.n)}, ${day(ymd(playDate(sit.from)))}`)}
         ${repeat.n > 1 ? fact('Most repeats in a row', `${repeat.n} times`, `<a href="${link('track', rt.key)}">${esc(rt.title)}</a>`) : ''}
         ${artists.length > 10 ? fact('Top 10 artists', `${share}%`, 'of everything played') : ''}
     </dl></section>
@@ -844,10 +860,13 @@ function detail(type, key) {
         sub = `${t.artists.map(who).join(', ')}${t.album ? `<br>on <a href="${link('album', t.album.key)}">${esc(t.album.title)}</a>` : ''}`;
         t.artists.forEach(x => qs.append('trackartist', x)); qs.append('title', t.title); maloja = 'track';
     }
+    const timed = at.filter(lengthOf), time = listened(timed.reduce((a, i) => a + heard(i), 0), timed.length, at.length);
+    const long = type === 'track' && timed.length ? lengthOf(timed[0]) : 0;
     const word = { artist: 'artists', album: 'albums', track: 'tracks' }[type];
     return `<a class="back" href="#/charts/${type}">All ${word}</a>
     <div class="hero ${certOf(type, key) || ''}">${art(type, key, 'huge')}<div><h1>${esc(nameOf(type, key))}</h1><p>${sub}</p>
         <p class="total"><strong>${num(at.length)}</strong> ${at.length === 1 ? 'play' : 'plays'}</p>
+        ${time ? `<p>${long ? `${Math.floor(long / 60)}:${pad(long % 60)} long, about` : 'About'} ${duration(time)} of listening</p>` : ''}
         ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}${certProgress(type, key, at.length)}</div></div>
     <dl class="figures dates"><div><dt>First played</dt><dd>${longDate(first)}</dd></div><div><dt>Last played</dt><dd>${longDate(last)}</dd></div></dl>
     <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
@@ -1022,11 +1041,15 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 
 (async () => {
     const kept = await load();
+    // worth a moment's wait, but not a slow connection's
+    await Promise.race([gotLengths, new Promise(ok => setTimeout(ok, 400))]);
     if (kept && kept.times.length) {
         DB = kept;
         trackIndex = new Map(DB.tracks.map((t, i) => [t.key, i]));
         render();
         stamp();
+        const early = Object.keys(LENGTHS).length;
+        gotLengths.then(() => { if (!early && scrollY < 200 && viewOf(location.hash) !== 'plays') render(true); });
     }
     sync();
 })();
