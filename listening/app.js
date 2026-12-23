@@ -145,6 +145,9 @@ async function fetchNew() {
 
 let LENGTHS = {};
 const gotLengths = fetch('lengths.json').then(r => r.ok ? r.json() : {}).then(l => { LENGTHS = l; }).catch(() => { });
+// Deezer's covers for songs Maloja has no album for, from the same job
+let COVERS = {};
+const gotCovers = fetch('covers.json').then(r => r.ok ? r.json() : {}).then(c => { COVERS = c; }).catch(() => { });
 const songLength = t => t.length || LENGTHS[t.key] || 0;
 const lengthOf = i => songLength(DB.tracks[DB.refs[i]]);
 const minSec = sec => `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
@@ -401,7 +404,7 @@ function sleeve(seed) {
 const missing = new Set(); // covers that weren't there when last asked for
 
 function art(type, key, cls = '') {
-    let url, name, seed = key;
+    let url, name, seed = key, spare = '';
     if (type === 'artist') { url = imageUrl('artist', DB.ids.artist[key]); name = key; }
     else if (type === 'album') { url = imageUrl('album', DB.ids.album[key]); name = key.split(SEP)[0]; }
     else {
@@ -409,10 +412,13 @@ function art(type, key, cls = '') {
         name = t.album ? t.album.title : t.title;
         if (t.album) seed = t.album.key;
         url = t.album ? imageUrl('album', DB.ids.album[t.album.key]) : imageUrl('track', DB.ids.track[key]);
+        if (!t.album && COVERS[key]) spare = `https://cdn-images.dzcdn.net/images/cover/${COVERS[key]}/${cls ? '500x500' : '250x250'}-000000-80-0-0.jpg`;
     }
+    // go straight to the spare if Maloja's turned out to be missing
+    if (spare && !missing.has(spare) && (!url || missing.has(url))) { url = spare; spare = ''; }
     const cert = certOf(type, key);
     const bare = !url || missing.has(url);
-    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}${bare ? ' drawn' : ''}" data-seed="${esc(seed)}"${bare ? ` style="background-image:${esc(sleeve(seed))}"` : ''} aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}${bare ? ' drawn' : ''}" data-seed="${esc(seed)}"${bare ? ` style="background-image:${esc(sleeve(seed))}"` : ''} aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" ${spare ? `data-spare="${spare}" ` : ''}data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
 }
 
 // Maloja's /image address only hands out covers it has already looked up, and answers with an
@@ -424,28 +430,41 @@ function findCover(name) {
     asked.add(name);
     asking = asking.then(() => get('search?max=1&query=' + encodeURIComponent(name))).catch(() => { });
 }
-document.addEventListener('error', e => {
-    const img = e.target;
-    if (img.tagName !== 'IMG' || !img.closest('.art')) return;
-    const tries = Number(img.dataset.tries || 0) + 1;
-    img.hidden = true;
-    const box = img.closest('.art');
+// Once it has looked and found nothing, it sends its own music note instead, as if that were a cover.
+const note = new Image();
+const gotNote = new Promise(ok => { note.onload = () => ok(true); note.onerror = () => ok(false); });
+note.src = `${SERVER}/static/svg/placeholder_track.svg`;
+const isNote = async img => img.src.startsWith(SERVER) && await gotNote && img.naturalWidth === note.naturalWidth && img.naturalHeight === note.naturalHeight;
+
+function noCover(img, again) {
+    const box = img.closest('.art'), tries = Number(img.dataset.tries || 0) + 1;
     missing.add(img.src.split('#')[0]);
+    img.hidden = true;
     box.classList.add('drawn');
     box.style.backgroundImage = sleeve(box.dataset.seed);
-    if (tries > 3 || !navigator.onLine) return img.remove();
+    if (again && img.src.startsWith(SERVER)) findCover(img.dataset.find);
+    if (img.dataset.spare) {
+        img.src = img.dataset.spare;
+        delete img.dataset.spare;
+        img.hidden = false;
+        return;
+    }
+    if (!again || tries > 3 || !navigator.onLine || !img.src.startsWith(SERVER)) return img.remove();
     img.dataset.tries = tries;
-    findCover(img.dataset.find);
     setTimeout(() => {
         if (!img.isConnected) return;
         img.loading = 'eager';
         img.hidden = false;
         img.src = img.src.split('#')[0] + '#' + tries;
     }, 3000 * tries);
+}
+document.addEventListener('error', e => {
+    if (e.target.tagName === 'IMG' && e.target.closest('.art')) noCover(e.target, true);
 }, true);
-document.addEventListener('load', e => {
+document.addEventListener('load', async e => {
     const img = e.target;
     if (img.tagName !== 'IMG' || !img.closest('.art')) return;
+    if (await isNote(img)) return img.isConnected && noCover(img, false);
     img.classList.add('ok');
     missing.delete(img.src.split('#')[0]);
 }, true);
@@ -531,8 +550,8 @@ function columns(cols, summary) {
     return `<figure class="chart" data-chart="${id}" tabindex="0" role="group" aria-label="Plays chart. Use the arrow keys to read each column.">
         <figcaption aria-live="polite">${summary}</figcaption>
         <div class="plot"><span class="grid" style="bottom:100%"><em>${num(top)}</em></span><span class="grid" style="bottom:50%"><em>${num(top / 2)}</em></span>
-        <div class="cols">${cols.map((c, i) => `<span data-i="${i}"><i style="height:${c.n / top * 100}%"></i></span>`).join('')}</div></div>
-        <div class="ticks" aria-hidden="true">${cols.map(c => `<span>${c.tick ? `<em>${c.tick}</em>` : ''}</span>`).join('')}</div>
+        <div class="cols${cols.length > 62 ? ' thin' : ''}">${cols.map((c, i) => `<span data-i="${i}"><i style="height:${c.n / top * 100}%"></i></span>`).join('')}</div></div>
+        <div class="ticks${cols.length > 62 ? ' thin' : ''}" aria-hidden="true">${cols.map(c => `<span>${c.tick ? `<em>${c.tick}</em>` : ''}</span>`).join('')}</div>
     </figure>`;
 }
 
@@ -550,6 +569,13 @@ function readColumn(fig, i) {
 main.addEventListener('pointerover', e => {
     const col = e.target.closest('.cols > span');
     if (col) readColumn(col.closest('.chart'), +col.dataset.i);
+});
+// a finger can slide along the chart
+main.addEventListener('pointermove', e => {
+    const cols = e.pointerType === 'touch' && e.target.closest('.cols');
+    if (!cols) return;
+    const col = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.matches('.cols > span'));
+    if (col && col.parentNode === cols && !col.classList.contains('on')) readColumn(cols.closest('.chart'), +col.dataset.i);
 });
 main.addEventListener('click', e => {
     const col = e.target.closest('.cols > span');
@@ -577,9 +603,9 @@ function say(cell) {
 }
 
 // Split a stretch of time into days, months or years depending on how long it is
-function buckets(from, to, indexes) {
+function buckets(from, to, indexes, mostDays = 62) {
     const days = Math.round((to - from) / DAY);
-    const unit = days <= 62 ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
+    const unit = days <= mostDays ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
     const cols = [], at = new Map();
     let d = unit === 'day' ? midnight(from) : new Date(from.getFullYear(), unit === 'month' ? from.getMonth() : 0, 1);
     const keyOf = x => unit === 'day' ? ymd(x) : unit === 'month' ? ymd(x).slice(0, 7) : ymd(x).slice(0, 4);
@@ -589,7 +615,9 @@ function buckets(from, to, indexes) {
         const c = { n: 0 };
         if (unit === 'day') {
             c.full = `on ${DAYS[weekday(d)]} ${longDate(d)}`;
-            c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
+            // over a few months, only name the months
+            if (days > 62) c.tick = dd === 1 || !cols.length && plusDays(d, 10).getMonth() === mm ? MONTHS[mm].slice(0, 3) : '';
+            else c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
             c.href = `#/plays?day=${key}`; c.go = 'See them';
         } else if (unit === 'month') {
             c.full = `in ${MONTHS[mm]} ${yy}`;
@@ -629,11 +657,11 @@ function periodBar(p, view) {
     </div>`;
 }
 
-function delta(now, before) {
+function delta(now, before, show = num) {
     if (!before) return '';
     const diff = now - before;
     if (!diff) return '<span class="delta">same</span>';
-    return `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${num(Math.abs(diff))}<span class="sr"> ${diff > 0 ? 'more' : 'fewer'}</span></span>`;
+    return `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${show(Math.abs(diff))}<span class="sr"> ${diff > 0 ? 'more' : 'fewer'}</span></span>`;
 }
 
 function overview() {
@@ -650,20 +678,21 @@ function overview() {
         ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}</span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
-    const { cols, unit } = buckets(p.from, p.to, span(...r));
-    const elapsed = cols.length - (unit === 'day' ? cols.filter((c, i) => plusDays(p.from, i) > new Date()).length : 0);
+    const { cols } = buckets(p.from, p.to, span(...r), p.type === 'all' ? 366 : 62);
+    const days = Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY));
     const best = cols.reduce((a, b) => b.n > a.n ? b : a);
-    const summary = (time ? `About ${duration(time)} of listening, ${duration(time / Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY)))} a day. ` : '') + (unit === 'day'
-        ? `Around ${num(Math.round(now.plays / Math.max(1, elapsed)))} plays a day, most ${best.full} (${num(best.n)}).`
-        : `Most plays were ${best.full} (${num(best.n)}).`);
+    const timeBefore = before && listened(before.seconds, before.timed, before.plays);
+    const [, big, unit] = duration(time).match(/^([\d,]+(?: hr \d+)?) (.+)$/);
+    const summary = `Busiest: ${best.full.replace(/^(on|in) /, '')}, ${plays(best.n)}`;
     const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
     return `${latest}${periodBar(p, 'overview')}
     <section><h2>Plays over time</h2>
-        <p class="total"><strong>${num(now.plays)}</strong> plays ${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
+        <div class="totals"><p class="total"><strong>${num(now.plays)}</strong> plays<small>${num(Math.round(now.plays / days))} a day</small>${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
+        ${time ? `<p class="total"><strong>${big}</strong> ${unit}<small>${duration(time / days)} a day</small>${timeBefore ? delta(time, timeBefore, duration) : ''}</p>` : ''}</div>
         ${columns(cols, summary)}
-        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(Math.round(now.plays / Math.round((p.to - p.from) / 864e5)), 'Plays a day') : fig(discovered, 'New artists', discoveredBefore)}</dl>
+        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(days, 'Days') : fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
     </section>
     <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6))}</section>
@@ -1065,7 +1094,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 (async () => {
     const kept = await load();
     // worth a moment's wait, but not a slow connection's
-    await Promise.race([gotLengths, new Promise(ok => setTimeout(ok, 400))]);
+    await Promise.race([Promise.all([gotLengths, gotCovers]), new Promise(ok => setTimeout(ok, 400))]);
     if (kept && kept.times.length) {
         DB = kept;
         trackIndex = new Map(DB.tracks.map((t, i) => [t.key, i]));

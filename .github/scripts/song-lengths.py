@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Fills listening/lengths.json with the length in seconds of every track in Maloja.
+"""Fills listening/lengths.json with the length in seconds of every track in Maloja,
+and listening/covers.json with Deezer's cover for the ones Maloja has no album for.
 
 Asks Deezer first, then MusicBrainz. Neither needs a key. A track nobody knows is kept
 as 0 so it isn't asked for every day; run with --retry to try those again.
@@ -19,6 +20,7 @@ from pathlib import Path
 
 MALOJA = 'https://maljoa.xm9g.net/apis/mlj_1'
 OUT = Path(__file__).resolve().parents[2] / 'listening' / 'lengths.json'
+COVERS = OUT.with_name('covers.json')
 SEP = '\x1f'
 WAIT = {'api.deezer.com': .12, 'musicbrainz.org': 1.1}  # their limits: 50 in 5 seconds, 1 a second
 # wording that doesn't change which recording it is
@@ -80,53 +82,78 @@ def same_title(ours, theirs):
 
 
 def best(track, found):
-    """found: (title, artist, album, seconds). Only a title and artist that match will do."""
+    """found: (title, artist, album, seconds, cover). Only a title and artist that match will do."""
     fits = [f for f in found if f[3] and same_title(track['title'], f[0]) and same_artist(track['artists'], f[1])]
     album = bare((track.get('album') or {}).get('albumtitle') or '')
     fits.sort(key=lambda f: (bare(f[0]) != bare(track['title']), bare(f[2]) != album, plain(f[0]) != plain(track['title'])))
-    return round(fits[0][3]) if fits else 0
+    return fits[0] if fits else None
 
 
 def deezer(track):
     title, artist = bare(track['title']), track['artists'][0]
     for query in (f'artist:"{artist}" track:"{track["title"]}"', f'{artist} {title}'):
         data = get('https://api.deezer.com/search?limit=25&q=' + urllib.parse.quote(query)) or {}
-        n = best(track, [(d['title'], d['artist']['name'], d['album']['title'], d['duration']) for d in data.get('data', [])])
-        if n:
-            return n
-    return 0
+        fit = best(track, [
+            (d['title'], d['artist']['name'], d['album']['title'], d['duration'], d['album'].get('md5_image') or '')
+            for d in data.get('data', [])
+        ])
+        if fit:
+            return fit
+    return None
 
 
 def musicbrainz(track):
     quoted = lambda s: '"' + s.replace('\\', ' ').replace('"', ' ') + '"'
     query = f'recording:{quoted(track["title"])} AND artist:{quoted(track["artists"][0])}'
     data = get('https://musicbrainz.org/ws/2/recording?fmt=json&limit=25&query=' + urllib.parse.quote(query)) or {}
-    return best(track, [(
+    fit = best(track, [(
         d['title'] + (f' ({d["disambiguation"]})' if re.search(r'\b(live|remix|demo)\b', d.get('disambiguation', ''), re.I) else ''),
         ' '.join(c['name'] for c in d.get('artist-credit', [])),
         (d.get('releases') or [{}])[0].get('title', ''),
         (d.get('length') or 0) / 1000,
     ) for d in data.get('recordings', [])])
+    return round(fit[3]) if fit else 0
 
 
-def save(lengths):
-    OUT.write_text('{\n' + ',\n'.join(f'{json.dumps(k, ensure_ascii=False)}: {v}' for k, v in sorted(lengths.items())) + '\n}\n', encoding='utf-8')
+def load(path):
+    return json.loads(path.read_text(encoding='utf-8')) if path.exists() else {}
+
+
+def save(values, path=OUT):
+    path.write_text('{\n' + ',\n'.join(f'{json.dumps(k, ensure_ascii=False)}: {json.dumps(v)}' for k, v in sorted(values.items())) + '\n}\n', encoding='utf-8')
+
+
+def find_covers(tracks):
+    covers = load(COVERS)
+    todo = [k for k, t in tracks.items() if not t.get('album') and (k not in covers or ('--retry' in sys.argv and not covers[k]))]
+    with ThreadPoolExecutor(6) as pool:
+        for key, fit in zip(todo, pool.map(lambda k: deezer(tracks[k]), todo)):
+            covers[key] = fit[4] if fit else ''
+    if todo:
+        save(covers, COVERS)
+    print(f'{len(todo)} covers to look up, {sum(map(bool, covers.values()))} of {len(covers)} found', flush=True)
 
 
 def main():
-    lengths = json.loads(OUT.read_text(encoding='utf-8')) if OUT.exists() else {}
+    lengths = load(OUT)
     tracks = {}
     for play in get(f'{MALOJA}/scrobbles?max=1000000')['list']:
         t = play['track']
         if t['artists']:
             # the same key the page makes; JavaScript sorts by UTF-16
             tracks[SEP.join([t['title'], *sorted(t['artists'], key=lambda a: a.encode('utf-16-be'))])] = t
+    find_covers(tracks)
     todo = [k for k in tracks if k not in lengths or ('--retry' in sys.argv and not lengths[k])]
     print(f'{len(tracks)} tracks, {len(todo)} to look up', flush=True)
     unknown = []
+
+    def length(key):
+        fit = None if tracks[key].get('length') else deezer(tracks[key])
+        return tracks[key].get('length') or (round(fit[3]) if fit else 0)
+
     try:
         with ThreadPoolExecutor(6) as pool:
-            for i, (key, n) in enumerate(zip(todo, pool.map(lambda k: tracks[k].get('length') or deezer(tracks[k]), todo)), 1):
+            for i, (key, n) in enumerate(zip(todo, pool.map(length, todo)), 1):
                 if n:
                     lengths[key] = n
                 else:
