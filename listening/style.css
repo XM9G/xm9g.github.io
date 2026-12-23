@@ -232,7 +232,8 @@ h2 {
 .row .n small { display: block; font-size: .78rem; color: var(--soft); }
 .row time { font-size: .82rem; color: var(--soft); flex: none; }
 .at { flex: none; text-align: right; }
-.at > * { display: block; }
+.at > * { display: flex; align-items: center; justify-content: flex-end; gap: 5px; }
+.at svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .at small { font-size: .78rem; color: var(--soft); margin-top: 2px; }
 
 .controls { display: grid; gap: 10px; margin: 14px 0; }
