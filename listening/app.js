@@ -510,9 +510,9 @@ const rows = (type, list, move = () => '') => list.length
     : '<p class="quiet">Nothing here yet.</p>';
 
 // without: an artist whose name would only repeat under each of their albums
-const cards = (type, list, without, move = () => '') => `<ol class="cards">${list.map(e => {
+const cards = (type, list, without) => `<ol class="cards">${list.map(e => {
     const by = type === 'album' && byline(type, e.key);
-    return `<li><a href="${link(type, e.key)}"><span class="cover">${art(type, e.key)}${certMark(type, e.key)}${move(e).replace('<small>–</small>', '')}</span>
+    return `<li><a href="${link(type, e.key)}"><span class="cover">${art(type, e.key)}${certMark(type, e.key)}</span>
     <span class="name">${esc(nameOf(type, e.key))}</span>${by && by !== without ? `<span class="by">${esc(by)}</span>` : ''}<span class="by">${plays(e.n)}</span></a></li>`;
 }).join('')}</ol>`;
 
@@ -524,7 +524,7 @@ try { albumLook = localStorage.getItem('albums') === 'list' ? 'list' : 'grid'; }
 
 function albumBody() {
     const { list, all, without, move } = albumSet, some = all ? list : list.slice(0, SOME);
-    return (albumLook === 'grid' ? cards('album', some, without, move) : rows('album', some, move))
+    return (albumLook === 'grid' ? cards('album', some, without) : rows('album', some, move))
         + (without && some.length < list.length ? `<button type="button" class="button more-albums">Show all ${num(list.length)}</button>` : '');
 }
 function albumSection(title, list, extra = '', without = '', move) {
@@ -747,7 +747,7 @@ function overview() {
         <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(days, 'Days') : fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${then && then.plays ? `<p class="quiet small">Arrows compare with ${base.partial ? 'the same point in ' : ''}${base.name}.</p>` : ''}
     </section>
-    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6), '', moved('artist'))}</section>
+    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6))}</section>
     ${albums.length ? albumSection('Top albums', albums, more('album'), '', moved('album')) : ''}
     <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10), moved('track'))}</section>
     ${p.type === 'all' && lost.length ? `<section><h2>Forgotten favourites</h2><p class="quiet small lead">Played at least ${FORGOTTEN.plays} times, but not in the last ${FORGOTTEN.weeks} weeks.</p><div id="forgotten">${forgottenBody(lost)}</div></section>` : ''}`;
