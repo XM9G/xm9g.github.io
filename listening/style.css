@@ -77,6 +77,8 @@ h2 {
 /* artwork */
 .art { position: relative; flex: none; display: grid; place-items: center; width: 46px; aspect-ratio: 1; background: var(--l0); color: var(--soft); overflow: hidden; border-radius: 3px; }
 .art b { font-weight: 400; font-size: .85rem; }
+.art.drawn { container-type: inline-size; background-size: cover; }
+.art.drawn b { position: absolute; left: 7cqw; bottom: 0; height: 26cqw; line-height: 26cqw; font-size: 20cqw; font-weight: 700; color: #fff; }
 .art img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .art img.ok { background: var(--bg); }
 .art.big { width: 104px; }

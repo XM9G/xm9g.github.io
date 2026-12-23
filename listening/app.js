@@ -304,17 +304,82 @@ function certProgress(type, key, n) {
 const initials = s => s.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
 const imageUrl = (type, id) => id === undefined ? null : `${SERVER}/image?${type}_id=${id}`;
 
+/* When there is no cover, draw a sleeve: flat inks, one bold pattern and the initials on a strip.
+   The name picks the design, so an album looks the same everywhere and every time. */
+
+// dark, light, and two inks
+const INKS = [
+    ['#14213d', '#f4ead5', '#e4572e', '#f3a712'], ['#1f2a24', '#f1e9da', '#2a9d6f', '#e9c46a'],
+    ['#2b1a33', '#f7e7ce', '#d1495b', '#edae49'], ['#0b3c5d', '#f2efe6', '#3aa6d0', '#d9b310'],
+    ['#3b1c1a', '#f6ead7', '#c8553d', '#7fb7be'], ['#10312f', '#eef0e2', '#f26b5e', '#5fb49c'],
+    ['#1b1b1b', '#efe6d2', '#d7263d', '#8d99ae'], ['#26234f', '#f5ecdc', '#f08a4b', '#6c8ae4'],
+];
+const span9 = f => Array.from({ length: 9 }, (_, i) => f(i % 3, Math.floor(i / 3), i)).join('');
+// each gets the colours and a function giving the next number below n; drawn on 100 by 74
+const SLEEVES = [
+    ([, , a, b], pick) => { // rings
+        const x = 20 + pick(60), y = 15 + pick(50);
+        return [92, 74, 56, 38, 20].map((r, i) => `<circle cx="${x}" cy="${y}" r="${r}" fill="${i % 2 ? b : a}"/>`).join('');
+    },
+    ([, , a, b], pick) => { // sunburst
+        const x = 20 + pick(60), turn = pick(30);
+        return Array.from({ length: 12 }, (_, i) => `<path fill="${a}" d="M${x} 74l-19-150h38z" transform="rotate(${turn + i * 30} ${x} 74)"/>`).join('') + `<circle cx="${x}" cy="74" r="24" fill="${b}"/>`;
+    },
+    ([, , a, b], pick) => { // diagonal stripes
+        const lean = pick(2) ? 1 : -1;
+        return `<g transform="rotate(${45 * lean} 50 37)">${[-40, -16, 8, 32, 56, 80, 104].map((x, i) => `<path fill="${i % 2 ? b : a}" d="M${x} -60h14v200h-14z"/>`).join('')}</g>`;
+    },
+    ([d, , a, b], pick) => `<g transform="scale(1.334 1)">${span9((x, y) => { // quarter circles
+        const c = [a, b, d][pick(3)], px = x * 25, py = y * 25;
+        return `<path fill="${c}" transform="rotate(${pick(4) * 90} ${px + 12.5} ${py + 12.5})" d="M${px} ${py}h25a25 25 0 0 1-25 25z"/>`;
+    })}</g>`,
+    ([d, , a, b], pick) => { // dots that grow
+        const odd = pick(5);
+        return Array.from({ length: 20 }, (_, i) => `<circle cx="${10 + i % 5 * 20}" cy="${10 + Math.floor(i / 5) * 18}" r="${3 + (i % 5 + odd) % 5 * 1.5}" fill="${[a, b, d][(i + Math.floor(i / 5)) % 3]}"/>`).join('');
+    },
+    ([d, , a, b], pick) => Array.from({ length: 8 }, (_, i) => { // levels
+        const h = 14 + pick(56);
+        return `<path fill="${[a, b, d][i % 3]}" d="M${i * 12.5 + 1.5} ${74 - h}h9.5v${h}h-9.5z"/>`;
+    }).join(''),
+    ([d, , a, b], pick) => { // arches
+        const x = 25 + pick(50);
+        return [70, 54, 38, 22].map((r, i) => `<circle cx="${x}" cy="74" r="${r}" fill="${[a, b, d, a][i]}"/>`).join('');
+    },
+    ([d, , a, b], pick) => { // waves
+        const off = pick(20);
+        return [6, 24, 42, 60].map((y, i) => `<path fill="none" stroke="${[a, d, b][i % 3]}" stroke-width="9" d="M${-40 + off} ${y}q10-14 20 0t20 0 20 0 20 0 20 0 20 0 20 0 20 0"/>`).join('');
+    },
+];
+const sleeves = new Map();
+function sleeve(seed) {
+    if (sleeves.has(seed)) return sleeves.get(seed);
+    let h = 2166136261;
+    for (const c of seed) h = Math.imul(h ^ c.codePointAt(0), 16777619);
+    const pick = n => { // a small repeatable stand-in for Math.random
+        h = Math.imul(h ^ h >>> 15, 2246822507) + 0x9e3779b9 | 0;
+        return ((h ^ h >>> 13) >>> 0) % n;
+    };
+    const inks = INKS[pick(INKS.length)], draw = SLEEVES[pick(SLEEVES.length)];
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path fill="${inks[1]}" d="M0 0h100v100H0z"/>${draw(inks, pick)}<path fill="${inks[0]}" d="M0 74h100v26H0z"/></svg>`;
+    const css = `url("data:image/svg+xml,${encodeURIComponent(svg).replace(/'/g, '%27')}")`;
+    sleeves.set(seed, css);
+    return css;
+}
+const missing = new Set(); // covers that weren't there when last asked for
+
 function art(type, key, cls = '') {
-    let url, name;
+    let url, name, seed = key;
     if (type === 'artist') { url = imageUrl('artist', DB.ids.artist[key]); name = key; }
     else if (type === 'album') { url = imageUrl('album', DB.ids.album[key]); name = key.split(SEP)[0]; }
     else {
         const t = trackInfo(key);
         name = t.album ? t.album.title : t.title;
+        if (t.album) seed = t.album.key;
         url = t.album ? imageUrl('album', DB.ids.album[t.album.key]) : imageUrl('track', DB.ids.track[key]);
     }
     const cert = certOf(type, key);
-    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}" aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+    const bare = !url || missing.has(url);
+    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}${bare ? ' drawn' : ''}" data-seed="${esc(seed)}"${bare ? ` style="background-image:${esc(sleeve(seed))}"` : ''} aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
 }
 
 // Maloja's /image address only hands out covers it has already looked up, and answers with an
@@ -331,6 +396,10 @@ document.addEventListener('error', e => {
     if (img.tagName !== 'IMG' || !img.closest('.art')) return;
     const tries = Number(img.dataset.tries || 0) + 1;
     img.hidden = true;
+    const box = img.closest('.art');
+    missing.add(img.src.split('#')[0]);
+    box.classList.add('drawn');
+    box.style.backgroundImage = sleeve(box.dataset.seed);
     if (tries > 3 || !navigator.onLine) return img.remove();
     img.dataset.tries = tries;
     findCover(img.dataset.find);
@@ -343,7 +412,9 @@ document.addEventListener('error', e => {
 }, true);
 document.addEventListener('load', e => {
     const img = e.target;
-    if (img.tagName === 'IMG' && img.closest('.art')) img.classList.add('ok');
+    if (img.tagName !== 'IMG' || !img.closest('.art')) return;
+    img.classList.add('ok');
+    missing.delete(img.src.split('#')[0]);
 }, true);
 
 const link = (type, key) => `#/${type}/${encodeURIComponent(key)}`;
