@@ -245,7 +245,7 @@ input[type=search] { width: 100%; }
 /* plays, as a line diagram */
 .bar-head { display: flex; flex-direction: column; align-items: center; gap: 10px; padding-top: 20px; text-align: center; }
 .bar-head label { font-size: .9rem; color: var(--soft); }
-.bar-head input { margin-left: 6px; }
+.bar-head input, .bar-head select { margin-left: 6px; }
 .day { position: sticky; top: 0; z-index: 2; margin: 18px 0 8px; border: 1px solid var(--line); border-radius: 5px; font-size: 1rem; }
 .day span { font-size: .88rem; font-weight: 400; color: var(--soft); }
 .line li { position: relative; padding-left: 28px; }
