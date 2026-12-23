@@ -146,6 +146,35 @@ h2 {
 .cards .by:last-child { padding-bottom: 7px; }
 .cards a:hover { border-color: var(--link); }
 
+.cover { position: relative; display: block; }
+
+/* gold, platinum and diamond, in Maloja's colours */
+.gold { --cert: 255, 215, 0; }
+.platinum { --cert: 229, 228, 226; }
+.diamond { --cert: 103, 161, 253; }
+.title { display: flex; align-items: center; }
+.cert { flex: none; margin-left: 6px; }
+.cert svg, .award svg { display: block; width: 16px; height: 16px; stroke: #111; stroke-width: 1; fill: rgb(var(--cert)); }
+.cert circle:last-child, .award circle:last-child { fill: #111; }
+.cover .cert { position: absolute; top: 6px; right: 6px; margin: 0; }
+.cover .cert svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
+.hero.gold, .hero.platinum, .hero.diamond { border-color: rgb(var(--cert)); background: linear-gradient(135deg, rgba(var(--cert), .3), transparent 45%), var(--panel); }
+.hero .award { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; font-weight: 700; color: rgb(var(--cert)); }
+.award svg { width: 20px; height: 20px; }
+.next { margin-top: 10px; max-width: 260px; font-size: .84rem; color: var(--soft); }
+.next .bar { margin: 0 0 5px; }
+.next .bar i { background: rgb(var(--cert)); }
+
+/* grid or list */
+.tools { display: flex; align-items: center; gap: 14px; }
+.look { display: flex; margin: -4px 0; }
+.look button { display: grid; place-items: center; width: 40px; height: 36px; padding: 0; border: 1px solid #6e6e6e; background: var(--panel); color: var(--soft); cursor: pointer; }
+.look button:first-child { border-radius: 5px 0 0 5px; }
+.look button:last-child { border-radius: 0 5px 5px 0; margin-left: -1px; }
+.look button[aria-pressed=true] { background: var(--blue); color: #fff; }
+.look svg { width: 18px; height: 18px; }
+.more-albums { display: block; margin: 14px auto 0; }
+
 /* striped lists */
 .rows { border: 1px solid var(--line); }
 .rows li:nth-child(even) { background: var(--alt); }
