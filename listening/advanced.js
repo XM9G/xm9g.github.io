@@ -387,7 +387,7 @@ function advanced(p) {
     const mixed = [...byDay].filter(([, l]) => l.length >= 10).map(([k, l]) => ({ k, a: new Set(l.map(main1)).size, n: l.length })).sort((x, y) => y.a / y.n - x.a / x.n);
 
     /* shares */
-    const from = mostOf(idx.map(i => DB.from && DB.from[i] || null)).map(([k, v]) => [k.charAt(0).toUpperCase() + k.slice(1), v]);
+    const from = mostOf(idx.map(i => sourceName(i) || null));
     const group = (list, defs) => defs.map(([l, lo, hi]) => [l, list.filter(e => e.n >= lo && e.n <= hi).length]);
     const albumName = albums.map(e => [nameOf('album', e.key), e.n]);
 
