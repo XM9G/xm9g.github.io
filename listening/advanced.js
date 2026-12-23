@@ -202,6 +202,12 @@ function advanced(p) {
     const leads = mostOf(idx.map(main1)); // one artist per play, so shares add up to 100%
     const leadTop = k => leads.slice(0, k).reduce((a, x) => a + x[1], 0);
 
+    /* song lengths */
+    const spent = tally(r), byLength = tracks.map(e => ({ key: e.key, n: songLength(trackInfo(e.key)) })).filter(e => e.n).sort((a, b) => b.n - a.n);
+    const lengthRows = list => rows('track', list.map((e, k) => ({ ...e, rank: k + 1, show: minSec(e.n) })));
+    const timeRows = kind => rows(kind, ranked(timesIn(spent, kind)).filter(e => e.n).slice(0, 10).map(e => ({ ...e, show: duration(e.n), also: plays(spent[kind].get(e.key)) })));
+    const middle = byLength.length && byLength[byLength.length >> 1].n;
+
     /* first look */
     const tile = (v, l) => `<div><dt>${l}</dt><dd>${v}</dd></div>`;
     const summary = `<section id="a-facts"><h2>In numbers</h2><dl class="figures">
@@ -216,6 +222,9 @@ function advanced(p) {
         sameBest > 1 && ['Longest track repeat', `${sameBest} times`, trackLink(DB.tracks[sameRef])],
         ['Longest artist binge', `${bingeBest} in a row`, artistLink(bingeWho)],
         ['Biggest session', many(sit.n, 'track'), `from ${when(sit.from)}`],
+        middle && ['Longest song', minSec(byLength[0].n), trackLink(trackInfo(byLength[0].key))],
+        middle && ['Shortest song', minSec(byLength[byLength.length - 1].n), trackLink(trackInfo(byLength[byLength.length - 1].key))],
+        middle && ['Typical song', minSec(middle), 'the median length'],
         ['Peak hour', hourName(peak), night > early ? 'More plays from 12 to 5am than 5 to 9am, so a night owl' : 'More plays from 5 to 9am than 12 to 5am, so an early bird'],
         ['Artists played only once', num(once(artists)), percent(once(artists), artists.length)],
         ['Collabs and features', percent(collabs, n), 'of plays'],
@@ -430,6 +439,11 @@ function advanced(p) {
         ${box('Albums explored deepest', rows('album', ranked(depth).slice(0, 10)), 'By number of different tracks played.')}
         ${box('Comfort tracks', rows('track', comfort.slice(0, 10)), 'By number of different days played.')}
         ${box('Top featured guests', rows('artist', guests.slice(0, 10)), 'Plays where they were not the main artist.')}
+        ${byLength.length ? `${box('Longest songs', lengthRows(byLength.slice(0, 5)))}
+        ${box('Shortest songs', lengthRows(byLength.slice(-5).reverse()))}
+        ${box('Most time on artists', timeRows('artist'))}
+        ${box('Most time on tracks', timeRows('track'))}
+        ${box('Most time on albums', timeRows('album'))}` : ''}
         ${box('Artists that follow each other', orNone(nextArtist, 6))}
         ${box('Tracks that follow each other', orNone(nextTrack, 6))}
         ${box('How titles are written', plainBars(style, 8), `${many(titles.length, 'different title')}, averaging ${(wordCount.reduce((a, b) => a + b, 0) / titles.length).toFixed(1)} words. ${num(wordCount.filter(c => c === 1).length)} are a single word.`)}
