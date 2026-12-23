@@ -751,6 +751,9 @@ let playsEnd = 0;
 // does the listening that reached play i carry on from the one before it?
 const carriesOn = i => i > 0 && i < DB.times.length && silence(i) <= GAP;
 // more: there are already newer plays on the page above these
+const CLOCK = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7.5V12l3 2.5';
+const HOURGLASS = 'M6 3h12M6 21h12M7.5 3v4L12 12l4.5-5V3M7.5 21v-4L12 12l4.5 5v4';
+const mark = (path, name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span class="sr">${name} </span>`;
 function playList(end, count, more = false) {
     const start = Math.max(0, end - count);
     let html = '', day = '';
@@ -767,7 +770,7 @@ function playList(end, count, more = false) {
         // the line runs on behind the heading when a session goes past midnight
         const stop = !carriesOn(i) ? 'end' : ymd(playDate(i - 1)) === k ? '' : 'over';
         html += `<li class="${stop}"><a class="row" href="${link('track', t.key)}">${art('track', t.key)}
-            <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span>${source(i)}</span><span class="at"><time>${clock(d)}</time>${lengthOf(i) ? `<small>${minSec(lengthOf(i))}</small>` : ''}</span></a></li>`;
+            <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span>${source(i)}</span><span class="at"><time>${mark(CLOCK, 'Played at')}${clock(d)}</time>${lengthOf(i) ? `<small>${mark(HOURGLASS, 'Length')}${minSec(lengthOf(i))}</small>` : ''}</span></a></li>`;
     }
     playsEnd = start;
     return html + (day ? '</ol>' : '');
