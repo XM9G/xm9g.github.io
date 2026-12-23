@@ -212,8 +212,8 @@ function advanced(p) {
     const tile = (v, l) => `<div><dt>${l}</dt><dd>${v}</dd></div>`;
     const summary = `<section id="a-facts"><h2>In numbers</h2><dl class="figures">
         ${tile(num(n), 'Plays')}${tile(num(artists.length), 'Artists')}${tile(num(tracks.length), 'Tracks')}${tile(num(albums.length), 'Albums')}
-        ${tile((n / allDays.length).toFixed(1), 'Plays a day')}${tile(many(st.best, 'day'), 'Longest streak')}${tile(`~${duration(seconds)}`, 'Listening time')}${tile(num(sits.length), 'Sessions')}
-        ${tile((n / sits.length).toFixed(1), 'Tracks a session')}${tile(weekend / n > 2 / 7 ? 'Weekends' : 'Weekdays', 'Favourite part of the week')}</dl>
+        ${p.type === 'day' ? '' : tile((n / allDays.length).toFixed(1), 'Plays a day') + tile(many(st.best, 'day'), 'Longest streak')}${tile(`~${duration(seconds)}`, 'Listening time')}${tile(num(sits.length), 'Sessions')}
+        ${tile((n / sits.length).toFixed(1), 'Tracks a session')}${p.type === 'day' ? tile(hourName(peak), 'Peak hour') : tile(weekend / n > 2 / 7 ? 'Weekends' : 'Weekdays', 'Favourite part of the week')}</dl>
         <p class="quiet small">Time is worked out from song lengths, and songs with no known length count as an average one. A session ends after 30 minutes of quiet.</p></section>`;
 
     const funFacts = facts([
@@ -416,8 +416,8 @@ function advanced(p) {
     <section id="a-time" data-readout><h2>24-hour listening clock</h2><p class="readout" aria-live="polite">Peak hour is ${hourName(peak)} (${plays(hours[peak])}). The quietest is ${hourName(quiet)}.</p>
         <div class="clock-row">${listeningClock(hours)}<div><h3>Top 5 hours</h3>${plainBars(hours.map((v, h) => [`${hourName(h)} to ${hourName((h + 1) % 24)}`, v]).sort((a, b) => b[1] - a[1]), 5)}</div></div></section>
     <div class="two">
-        ${box('By weekday', columns(week.map((v, w) => ({ n: v, full: `on ${DAYS[w]}s`, tick: DAYS[w].slice(0, 3) })), `Most were on ${DAYS[topWeekday]}s (${num(week[topWeekday])}).`))}
-        ${box('By month', columns(monthCols, `Most were ${topMonth.full} (${num(topMonth.n)}).`))}
+        ${p.type === 'day' ? '' : box('By weekday', columns(week.map((v, w) => ({ n: v, full: `on ${DAYS[w]}s`, tick: DAYS[w].slice(0, 3) })), `Most were on ${DAYS[topWeekday]}s (${num(week[topWeekday])}).`))}
+        ${p.type === 'day' ? '' : box('By month', columns(monthCols, `Most were ${topMonth.full} (${num(topMonth.n)}).`))}
         ${box('Time of day', donut(PARTS.map((x, k) => [`${x[0]}, ${x[1]}`, inPart[k].length])))}
         ${box('Who owns each part of the day', facts(PARTS.map((x, k) => { const t = mostOf(inPart[k])[0]; return t && [`${x[0]}`, artistLink(t[0]), `${num(t[1])} of ${plays(inPart[k].length)} (${percent(t[1], inPart[k].length)})`]; })))}
     </div>

@@ -192,7 +192,12 @@ function duration(sec) {
 function period(type, anchor = new Date()) {
     let from, to, label, prevName;
     const y = anchor.getFullYear(), m = anchor.getMonth();
-    if (type === 'week') {
+    if (type === 'day') {
+        from = anchor; to = plusDays(anchor, 1);
+        const ago = Math.round((midnight(new Date()) - from) / DAY);
+        label = ago === 0 ? 'Today' : ago === 1 ? 'Yesterday' : `${DAYS[weekday(from)].slice(0, 3)} ${longDate(from)}`;
+        prevName = 'the day before';
+    } else if (type === 'week') {
         from = plusDays(anchor, -weekday(anchor)); to = plusDays(from, 7);
         const end = plusDays(from, 6);
         label = `${from.getMonth() === end.getMonth() ? from.getDate() : shortDate(from)} to ${longDate(end)}`;
@@ -212,6 +217,7 @@ function period(type, anchor = new Date()) {
 }
 
 function step(p, dir) {
+    if (p.type === 'day') return plusDays(p.from, dir);
     if (p.type === 'week') return plusDays(p.from, 7 * dir);
     if (p.type === 'month') return new Date(p.from.getFullYear(), p.from.getMonth() + dir, 1);
     return new Date(p.from.getFullYear() + dir, 0, 1);
@@ -633,13 +639,20 @@ function buckets(from, to, indexes, mostDays = 62) {
     for (const i of indexes) { const c = at.get(keyOf(playDate(i))); if (c) c.n++; }
     return { cols, unit };
 }
+function hourCols(day, indexes) {
+    const cols = Array.from({ length: 24 }, (_, h) => ({
+        n: 0, full: `from ${hourName(h)} to ${hourName((h + 1) % 24)}`, tick: h % 6 ? '' : hourName(h), href: `#/plays?day=${ymd(day)}`, go: 'See the day'
+    }));
+    for (const i of indexes) cols[playDate(i).getHours()].n++;
+    return { cols };
+}
 function* span(a, b) { for (let i = a; i < b; i++) yield i; }
 
 /* ---------- views ---------- */
 
 const state = { p: 'all', d: null, kind: 'artist', shown: 50, find: '', by: 'plays' };
 const current = () => period(state.p, state.d ? fromYmd(state.d) : midnight(new Date()));
-const TYPES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time']];
+const TYPES = [['day', 'Day'], ['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time']];
 
 function periodBar(p, view) {
     const url = (type, d) => `#/${view}?p=${type}${d ? `&d=${ymd(d)}` : ''}`;
@@ -678,19 +691,19 @@ function overview() {
         ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}</span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
-    const { cols } = buckets(p.from, p.to, span(...r), p.type === 'all' ? 366 : 62);
+    const { cols } = p.type === 'day' ? hourCols(p.from, span(...r)) : buckets(p.from, p.to, span(...r), p.type === 'all' ? 366 : 62);
     const days = Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY));
     const best = cols.reduce((a, b) => b.n > a.n ? b : a);
     const timeBefore = before && listened(before.seconds, before.timed, before.plays);
     const [, big, unit] = duration(time).match(/^([\d,]+(?: hr \d+)?) (.+)$/);
-    const summary = `Busiest: ${best.full.replace(/^(on|in) /, '')}, ${plays(best.n)}`;
+    const summary = `Busiest: ${best.full.replace(/^(on|in|from) /, '')}, ${plays(best.n)}`;
     const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
     return `${latest}${periodBar(p, 'overview')}
     <section><h2>Plays over time</h2>
-        <div class="totals"><p class="total"><strong>${num(now.plays)}</strong> plays<small>${num(Math.round(now.plays / days))} a day</small>${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
-        ${time ? `<p class="total"><strong>${big}</strong> ${unit}<small>${duration(time / days)} a day</small>${timeBefore ? delta(time, timeBefore, duration) : ''}</p>` : ''}</div>
+        <div class="totals"><p class="total"><strong>${num(now.plays)}</strong> plays${p.type === 'day' ? '' : `<small>${num(Math.round(now.plays / days))} a day</small>`}${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
+        ${time ? `<p class="total"><strong>${big}</strong> ${unit}${p.type === 'day' ? '' : `<small>${duration(time / days)} a day</small>`}${timeBefore ? delta(time, timeBefore, duration) : ''}</p>` : ''}</div>
         ${columns(cols, summary)}
         <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(days, 'Days') : fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
@@ -834,7 +847,8 @@ function habits() {
     }
     const byDay = grid.map(h => h.reduce((a, b) => a + b)), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, g) => a + g[h], 0));
     const topDay = byDay.indexOf(Math.max(...byDay)), topHour = byHour.indexOf(Math.max(...byHour));
-    const intro = `${DAYS[topDay]} is the busiest day, and ${hourName(topHour)} the busiest hour.`;
+    const oneDay = p.type === 'day';
+    const intro = oneDay ? `${hourName(topHour)} was the busiest hour.` : `${DAYS[topDay]} is the busiest day, and ${hourName(topHour)} the busiest hour.`;
 
     const st = streaks(r), busiest = [...st.days].reduce((a, b) => b[1] > a[1] ? b : a);
     const all = streaks([Math.max(0, seek(plusDays(midnight(new Date()), -1500))), DB.times.length]);
@@ -857,13 +871,13 @@ function habits() {
     for (let m = gap; m <= total; m += gap) marks.push(m - 1);
 
     return `${periodBar(p, 'habits')}
-    <section data-readout><h2>Time of day</h2><p class="readout" aria-live="polite">${intro}</p>
-        ${heatmap(grid, intro)}</section>
+    ${oneDay ? `<section><h2>Time of day</h2>${columns(hourCols(p.from, span(...r)).cols, intro)}</section>` : `<section data-readout><h2>Time of day</h2><p class="readout" aria-live="polite">${intro}</p>
+        ${heatmap(grid, intro)}</section>`}
     <section><h2>Records</h2><dl class="facts">
-        ${fact('Days with music', `${num(st.days.size)} of ${num(possible)}`)}
-        ${fact('Longest streak', `${st.best} ${st.best === 1 ? 'day' : 'days'}`, `up to ${longDate(st.bestEnd)}`)}
+        ${oneDay ? '' : fact('Days with music', `${num(st.days.size)} of ${num(possible)}`)}
+        ${oneDay ? '' : fact('Longest streak', `${st.best} ${st.best === 1 ? 'day' : 'days'}`, `up to ${longDate(st.bestEnd)}`)}
         ${fact('Streak right now', live ? `${live} ${live === 1 ? 'day' : 'days'}` : 'None')}
-        ${fact('Busiest day', plays(busiest[1]), day(busiest[0]))}
+        ${oneDay ? '' : fact('Busiest day', plays(busiest[1]), day(busiest[0]))}
         ${fact('Longest sitting', duration(DB.times[sit.to] - DB.times[sit.from] + lengthOf(sit.to)), `${plays(sit.n)}, ${day(ymd(playDate(sit.from)))}`)}
         ${repeat.n > 1 ? fact('Most repeats in a row', `${repeat.n} times`, `<a href="${link('track', rt.key)}">${esc(rt.title)}</a>`) : ''}
         ${artists.length > 10 ? fact('Top 10 artists', `${share}%`, 'of everything played') : ''}
