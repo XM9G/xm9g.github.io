@@ -1,0 +1,810 @@
+'use strict';
+
+const SERVER = 'https://maljoa.xm9g.net';
+const API = SERVER + '/apis/mlj_1/';
+const PAGE_SIZE = 5000;
+const POLL_MS = 60 * 1000;
+const FULL_RELOAD_MS = 7 * 24 * 3600 * 1000; // picks up edits and deletions made in Maloja
+
+const $ = (s, el = document) => el.querySelector(s);
+const main = $('#main');
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const num = n => n.toLocaleString();
+const plays = n => `${num(n)} ${n === 1 ? 'play' : 'plays'}`;
+
+/* ---------- storage ---------- */
+
+function idb() {
+    return new Promise((ok, no) => {
+        const r = indexedDB.open('listening', 1);
+        r.onupgradeneeded = () => r.result.createObjectStore('kv');
+        r.onsuccess = () => ok(r.result);
+        r.onerror = () => no(r.error);
+    });
+}
+async function kv(mode, fn) {
+    const db = await idb();
+    try {
+        return await new Promise((ok, no) => {
+            const tx = db.transaction('kv', mode);
+            const req = fn(tx.objectStore('kv'));
+            tx.oncomplete = () => ok(req.result);
+            tx.onerror = tx.onabort = () => no(tx.error);
+        });
+    } finally { db.close(); }
+}
+const save = () => kv('readwrite', s => s.put({ tracks: DB.tracks, times: DB.times, refs: DB.refs, ids: DB.ids, full: DB.full, checked: DB.checked }, 'plays')).catch(() => { });
+const load = () => kv('readonly', s => s.get('plays')).catch(() => null);
+
+/* ---------- data ----------
+   times[i] is when play i happened (oldest first), refs[i] points into tracks. */
+
+const emptyDB = () => ({ tracks: [], times: [], refs: [], ids: { artist: {}, album: {}, track: {}, parent: {} }, full: 0, checked: 0 });
+let DB = emptyDB();
+let trackIndex = new Map();
+
+const SEP = '\u001f';
+const trackKey = t => [t.title, ...[...t.artists].sort()].join(SEP);
+const albumKey = a => [a.albumtitle, ...[...(a.artists || [])].sort()].join(SEP);
+
+function addTrack(db, index, t) {
+    const slim = { title: t.title, artists: t.artists || [], length: t.length || 0, album: null };
+    if (t.album) slim.album = { title: t.album.albumtitle, artists: t.album.artists || [], key: albumKey(t.album) };
+    slim.key = trackKey(slim);
+    let i = index.get(slim.key);
+    if (i === undefined) {
+        i = db.tracks.push(slim) - 1;
+        index.set(slim.key, i);
+    } else if (slim.album) db.tracks[i] = slim;
+    return i;
+}
+
+// Maloja can credit one artist's plays to another (a member to their band, say)
+const credited = t => [...new Set(t.artists.map(a => DB.ids.parent[a] || a))];
+
+async function get(path) {
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 45000);
+    try {
+        const res = await fetch(API + path, { signal: ctl.signal });
+        if (!res.ok) throw new Error('Maloja answered with ' + res.status);
+        return await res.json();
+    } finally { clearTimeout(timer); }
+}
+
+async function fetchIds(db) {
+    const ids = { artist: {}, album: {}, track: {}, parent: {} };
+    const jobs = [
+        get('charts/artists').then(d => d.list.forEach(e => {
+            ids.artist[e.artist] = e.artist_id;
+            (e.associated_artists || []).forEach(a => { ids.parent[a] = e.artist; });
+        })),
+        get('charts/albums').then(d => d.list.forEach(e => { ids.album[albumKey(e.album)] = e.album_id; }))
+    ];
+    // tracks borrow their album's cover, so this big list is only needed for loose tracks
+    if (db.tracks.some(t => !t.album)) {
+        jobs.push(get('charts/tracks').then(d => d.list.forEach(e => {
+            if (!e.track.album) ids.track[trackKey(e.track)] = e.track_id;
+        })));
+    }
+    await Promise.allSettled(jobs);
+    // keep what we knew if one of the lists failed
+    for (const k in ids) if (Object.keys(ids[k]).length) db.ids[k] = ids[k];
+}
+
+async function fetchAll(onProgress) {
+    const db = emptyDB();
+    const index = new Map();
+    const seen = new Map();
+    const total = (await get('numscrobbles')).amount;
+    for (let page = 0; ; page++) {
+        const { list } = await get(`scrobbles?perpage=${PAGE_SIZE}&page=${page}`);
+        for (const s of list) seen.set(s.time, addTrack(db, index, s.track));
+        onProgress(seen.size, total);
+        if (list.length < PAGE_SIZE) break;
+    }
+    db.times = [...seen.keys()].sort((a, b) => a - b);
+    db.refs = db.times.map(t => seen.get(t));
+    db.ids = DB.ids;
+    await fetchIds(db);
+    db.full = db.checked = Date.now();
+    DB = db;
+    trackIndex = index;
+}
+
+async function fetchNew() {
+    const last = DB.times[DB.times.length - 1] || 0;
+    const fresh = [];
+    for (let page = 0; ; page++) {
+        const { list } = await get(`scrobbles?perpage=100&page=${page}`);
+        const newer = list.filter(s => s.time > last);
+        fresh.push(...newer);
+        if (newer.length < list.length || list.length < 100) break;
+    }
+    DB.checked = Date.now();
+    if (!fresh.length) return false;
+    const got = new Map(fresh.map(s => [s.time, s.track]));
+    for (const time of [...got.keys()].sort((a, b) => a - b)) {
+        DB.times.push(time);
+        DB.refs.push(addTrack(DB, trackIndex, got.get(time)));
+    }
+    const unknown = fresh.some(({ track: t }) => t.album
+        ? DB.ids.album[albumKey(t.album)] === undefined
+        : DB.ids.track[trackKey(t)] === undefined);
+    if (unknown) await fetchIds(DB);
+    return true;
+}
+
+/* ---------- dates and periods ---------- */
+
+const DAY = 86400000;
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const pad = n => String(n).padStart(2, '0');
+const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const fromYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
+const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
+const plusDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+const weekday = d => (d.getDay() + 6) % 7;
+const shortDate = d => `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
+const longDate = d => `${shortDate(d)} ${d.getFullYear()}`;
+const clock = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const hourName = h => `${h % 12 || 12}${h < 12 ? 'am' : 'pm'}`;
+const playDate = i => new Date(DB.times[i] * 1000);
+
+function ago(d) {
+    const m = Math.floor((Date.now() - d) / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return `${m} min ago`;
+    if (m < 60 * 24) return `${Math.floor(m / 60)} hr ago`;
+    const days = Math.round((midnight(new Date()) - midnight(d)) / DAY);
+    return days === 1 ? 'yesterday' : days < 30 ? `${days} days ago` : longDate(d);
+}
+
+function duration(sec) {
+    const h = Math.floor(sec / 3600), m = Math.round(sec % 3600 / 60);
+    return h >= 10 ? `${num(Math.round(sec / 3600))} hr` : h ? `${h} hr ${m} min` : `${m} min`;
+}
+
+function period(type, anchor) {
+    let from, to, label, prevName;
+    const y = anchor.getFullYear(), m = anchor.getMonth();
+    if (type === 'week') {
+        from = plusDays(anchor, -weekday(anchor)); to = plusDays(from, 7);
+        const end = plusDays(from, 6);
+        label = `${from.getMonth() === end.getMonth() ? from.getDate() : shortDate(from)} to ${longDate(end)}`;
+        prevName = 'the week before';
+    } else if (type === 'month') {
+        from = new Date(y, m, 1); to = new Date(y, m + 1, 1);
+        label = `${MONTHS[m]} ${y}`; prevName = MONTHS[(m + 11) % 12];
+    } else if (type === 'year') {
+        from = new Date(y, 0, 1); to = new Date(y + 1, 0, 1);
+        label = String(y); prevName = String(y - 1);
+    } else {
+        from = DB.times.length ? midnight(playDate(0)) : midnight(new Date());
+        to = plusDays(midnight(new Date()), 1);
+        label = `Since ${longDate(from)}`;
+    }
+    return { type, from, to, label, prevName };
+}
+
+function step(p, dir) {
+    if (p.type === 'week') return plusDays(p.from, 7 * dir);
+    if (p.type === 'month') return new Date(p.from.getFullYear(), p.from.getMonth() + dir, 1);
+    return new Date(p.from.getFullYear() + dir, 0, 1);
+}
+
+// first play at or after a date
+function seek(date) {
+    const t = date / 1000;
+    let lo = 0, hi = DB.times.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (DB.times[mid] < t) lo = mid + 1; else hi = mid; }
+    return lo;
+}
+const range = (from, to) => [seek(from), seek(to)];
+
+// An unfinished month is compared with the same stretch of the one before it
+function previousRange(p) {
+    if (p.type === 'all') return null;
+    const prev = period(p.type, step(p, -1));
+    if (!DB.times.length || prev.to <= playDate(0)) return null;
+    const now = new Date();
+    const partial = now < p.to;
+    const to = partial ? new Date(Math.min(+prev.to, +prev.from + (now - p.from))) : prev.to;
+    return { range: range(prev.from, to), partial, name: p.prevName };
+}
+
+/* ---------- counting ---------- */
+
+function tally([a, b]) {
+    const out = { artist: new Map(), album: new Map(), track: new Map(), seconds: 0, timed: 0, plays: b - a };
+    const perTrack = new Map();
+    for (let i = a; i < b; i++) perTrack.set(DB.refs[i], (perTrack.get(DB.refs[i]) || 0) + 1);
+    const add = (map, k, n) => map.set(k, (map.get(k) || 0) + n);
+    for (const [ref, n] of perTrack) {
+        const t = DB.tracks[ref];
+        add(out.track, t.key, n);
+        if (t.album) add(out.album, t.album.key, n);
+        credited(t).forEach(x => add(out.artist, x, n));
+        if (t.length) { out.seconds += t.length * n; out.timed += n; }
+    }
+    return out;
+}
+const ranked = map => {
+    const list = [...map].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1)).map(([key, n]) => ({ key, n }));
+    list.forEach((e, i) => { e.rank = i && list[i - 1].n === e.n ? list[i - 1].rank : i + 1; });
+    return list;
+};
+
+let firsts; // when each artist was first played
+function firstPlays() {
+    if (firsts && firsts.db === DB && firsts.len === DB.times.length) return firsts.map;
+    const map = new Map(), done = new Set();
+    DB.refs.forEach((ref, i) => {
+        if (done.has(ref)) return;
+        done.add(ref);
+        credited(DB.tracks[ref]).forEach(a => { if (!map.has(a)) map.set(a, i); });
+    });
+    firsts = { db: DB, len: DB.times.length, map };
+    return map;
+}
+
+let albumsByKey;
+function albumInfo(key) {
+    if (!albumsByKey || albumsByKey.db !== DB || albumsByKey.len !== DB.tracks.length) {
+        const map = new Map();
+        DB.tracks.forEach(t => { if (t.album) map.set(t.album.key, t.album); });
+        albumsByKey = { db: DB, len: DB.tracks.length, map };
+    }
+    return albumsByKey.map.get(key);
+}
+const trackInfo = key => DB.tracks[trackIndex.get(key)];
+
+/* ---------- small pieces of markup ---------- */
+
+const initials = s => s.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
+const imageUrl = (type, id) => id === undefined ? null : `${SERVER}/image?${type}_id=${id}`;
+
+function art(type, key, cls = '') {
+    let url, name;
+    if (type === 'artist') { url = imageUrl('artist', DB.ids.artist[key]); name = key; }
+    else if (type === 'album') { url = imageUrl('album', DB.ids.album[key]); name = key.split(SEP)[0]; }
+    else {
+        const t = trackInfo(key);
+        name = t.album ? t.album.title : t.title;
+        url = t.album ? imageUrl('album', DB.ids.album[t.album.key]) : imageUrl('track', DB.ids.track[key]);
+    }
+    return `<span class="art ${cls}" aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+}
+
+// Maloja's /image address only hands out covers it has already looked up, and answers with an
+// empty one otherwise. A search makes it go and look, so do that once per name and then ask again.
+const asked = new Set();
+let asking = Promise.resolve();
+function findCover(name) {
+    if (asked.has(name) || name.length < 3) return;
+    asked.add(name);
+    asking = asking.then(() => get('search?max=1&query=' + encodeURIComponent(name))).catch(() => { });
+}
+document.addEventListener('error', e => {
+    const img = e.target;
+    if (img.tagName !== 'IMG' || !img.closest('.art')) return;
+    const tries = Number(img.dataset.tries || 0) + 1;
+    img.hidden = true;
+    if (tries > 3 || !navigator.onLine) return img.remove();
+    img.dataset.tries = tries;
+    findCover(img.dataset.find);
+    setTimeout(() => {
+        if (!img.isConnected) return;
+        img.loading = 'eager';
+        img.hidden = false;
+        img.src = img.src.split('#')[0] + '#' + tries;
+    }, 3000 * tries);
+}, true);
+document.addEventListener('load', e => {
+    const img = e.target;
+    if (img.tagName === 'IMG' && img.closest('.art')) img.classList.add('ok');
+}, true);
+
+const link = (type, key) => `#/${type}/${encodeURIComponent(key)}`;
+const nameOf = (type, key) => type === 'artist' ? key : key.split(SEP)[0];
+const byline = (type, key) => type === 'track' ? trackInfo(key).artists.join(', ')
+    : type === 'album' ? (albumInfo(key).artists.join(', ') || 'Various artists') : '';
+
+function row(type, e, max, extra = '') {
+    const by = byline(type, e.key);
+    return `<li><a class="row" href="${link(type, e.key)}">
+        <span class="rank">${e.rank}${extra}</span>${art(type, e.key)}
+        <span class="what"><span class="name">${esc(nameOf(type, e.key))}</span>${by ? `<span class="by">${esc(by)}</span>` : ''}
+        <span class="bar"><i style="width:${(e.n / max * 100).toFixed(1)}%"></i></span></span>
+        <span class="n">${num(e.n)}</span></a></li>`;
+}
+const rows = (type, list) => list.length
+    ? `<ol class="rows">${list.map(e => row(type, e, list[0].n)).join('')}</ol>`
+    : '<p class="quiet">Nothing here yet.</p>';
+
+/* ---------- column chart ---------- */
+
+const charts = [];
+function niceTop(v) {
+    if (v <= 4) return 4;
+    const mag = 10 ** Math.floor(Math.log10(v));
+    return [1, 1.2, 1.6, 2, 3, 4, 6, 8, 10].map(m => m * mag).find(m => m >= v);
+}
+
+// cols: [{ n, full, tick, href }]
+function columns(cols, summary) {
+    const id = charts.push({ cols, summary }) - 1;
+    const top = niceTop(Math.max(...cols.map(c => c.n), 0));
+    return `<figure class="chart" data-chart="${id}" tabindex="0" role="group" aria-label="Plays chart. Use the arrow keys to read each column.">
+        <figcaption aria-live="polite">${summary}</figcaption>
+        <div class="plot"><span class="grid" style="bottom:100%"><em>${num(top)}</em></span><span class="grid" style="bottom:50%"><em>${num(top / 2)}</em></span>
+        <div class="cols">${cols.map((c, i) => `<span data-i="${i}"><i style="height:${c.n / top * 100}%"></i></span>`).join('')}</div></div>
+        <div class="ticks" aria-hidden="true">${cols.map(c => `<span>${c.tick ? `<em>${c.tick}</em>` : ''}</span>`).join('')}</div>
+    </figure>`;
+}
+
+function readColumn(fig, i) {
+    const { cols, summary } = charts[fig.dataset.chart];
+    fig.querySelectorAll('.cols .on').forEach(x => x.classList.remove('on'));
+    const c = cols[i];
+    fig.dataset.at = c ? i : '';
+    fig.classList.toggle('reading', !!c);
+    if (c) $(`[data-i="${i}"]`, fig).classList.add('on');
+    $('figcaption', fig).innerHTML = c
+        ? `<b>${plays(c.n)}</b> ${esc(c.full)}${c.href && c.n ? ` <a href="${c.href}">${c.go}</a>` : ''}`
+        : summary;
+}
+main.addEventListener('pointerover', e => {
+    const col = e.target.closest('.cols > span');
+    if (col) readColumn(col.closest('.chart'), +col.dataset.i);
+});
+main.addEventListener('click', e => {
+    const col = e.target.closest('.cols > span');
+    if (col) readColumn(col.closest('.chart'), +col.dataset.i);
+    const cell = e.target.closest('[data-say]');
+    if (cell) say(cell);
+});
+main.addEventListener('pointerover', e => { const c = e.target.closest('[data-say]'); if (c) say(c); });
+main.addEventListener('keydown', e => {
+    const fig = e.target.closest('.chart');
+    if (!fig || e.target !== fig) return;
+    const last = charts[fig.dataset.chart].cols.length - 1;
+    const at = fig.dataset.at;
+    if (e.key === 'ArrowRight') readColumn(fig, at ? Math.min(last, +at + 1) : 0);
+    else if (e.key === 'ArrowLeft') readColumn(fig, at ? Math.max(0, +at - 1) : last);
+    else if (e.key === 'Escape') readColumn(fig, -1);
+    else return;
+    e.preventDefault();
+});
+function say(cell) {
+    const box = cell.closest('[data-readout]');
+    box.querySelectorAll('.on').forEach(x => x.classList.remove('on'));
+    cell.classList.add('on');
+    $('.readout', box).textContent = cell.dataset.say;
+}
+
+// Split a stretch of time into days, months or years depending on how long it is
+function buckets(from, to, indexes) {
+    const days = Math.round((to - from) / DAY);
+    const unit = days <= 62 ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
+    const cols = [], at = new Map();
+    let d = unit === 'day' ? midnight(from) : new Date(from.getFullYear(), unit === 'month' ? from.getMonth() : 0, 1);
+    const keyOf = x => unit === 'day' ? ymd(x) : unit === 'month' ? ymd(x).slice(0, 7) : ymd(x).slice(0, 4);
+    const count = days === 7 ? 7 : 0;
+    while (d < to) {
+        const key = keyOf(d), dd = d.getDate(), mm = d.getMonth(), yy = d.getFullYear();
+        const c = { n: 0 };
+        if (unit === 'day') {
+            c.full = `on ${DAYS[weekday(d)]} ${longDate(d)}`;
+            c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
+            c.href = `#/plays?day=${key}`; c.go = 'See them';
+        } else if (unit === 'month') {
+            c.full = `in ${MONTHS[mm]} ${yy}`;
+            c.tick = days > 370 ? (mm === 0 ? yy : '') : MONTHS[mm][0];
+            c.href = `#/overview?p=month&d=${key}-01`; c.go = 'Open month';
+        } else {
+            c.full = `in ${yy}`; c.tick = yy;
+            c.href = `#/overview?p=year&d=${key}-01-01`; c.go = 'Open year';
+        }
+        at.set(key, c); cols.push(c);
+        d = unit === 'day' ? plusDays(d, 1) : unit === 'month' ? new Date(yy, mm + 1, 1) : new Date(yy + 1, 0, 1);
+    }
+    for (const i of indexes) { const c = at.get(keyOf(playDate(i))); if (c) c.n++; }
+    return { cols, unit };
+}
+function* span(a, b) { for (let i = a; i < b; i++) yield i; }
+
+/* ---------- views ---------- */
+
+const state = { p: 'month', d: null, kind: 'artist', shown: 50, find: '' };
+const current = () => period(state.p, state.d ? fromYmd(state.d) : midnight(new Date()));
+const TYPES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time']];
+
+function periodBar(p, view) {
+    const url = (type, d) => `#/${view}?p=${type}${d ? `&d=${ymd(d)}` : ''}`;
+    const now = new Date();
+    // switching from a past year to months lands inside that year, not back at today
+    const anchor = p.type !== 'all' && now >= p.to ? plusDays(p.to, -1) : null;
+    const arrow = (dir, ok, name, path) => ok
+        ? `<a class="step" href="${url(p.type, step(p, dir))}" aria-label="${name}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></a>`
+        : `<span class="step off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${path}"/></svg></span>`;
+    return `<div class="period">
+        <div class="seg" role="group" aria-label="Time period">${TYPES.map(([t, n]) => `<a href="${url(t, t === 'all' ? null : anchor)}" ${t === p.type ? 'aria-current="true"' : ''}>${n}</a>`).join('')}</div>
+        <div class="when">${p.type === 'all' ? '' : arrow(-1, p.from > playDate(0), 'Earlier', 'M15 5l-7 7 7 7')}
+        <h1>${p.label}</h1>
+        ${p.type === 'all' ? '' : arrow(1, p.to <= now, 'Later', 'M9 5l7 7-7 7')}</div>
+    </div>`;
+}
+
+function delta(now, before) {
+    if (!before) return '';
+    const diff = now - before;
+    if (!diff) return '<span class="delta">same</span>';
+    return `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${num(Math.abs(diff))}<span class="sr"> ${diff > 0 ? 'more' : 'fewer'}</span></span>`;
+}
+
+function overview() {
+    const p = current(), r = range(p.from, p.to), now = tally(r);
+    const pr = previousRange(p), before = pr && tally(pr.range);
+    const last = DB.times.length - 1, t = DB.tracks[DB.refs[last]];
+    const discovered = [...firstPlays().values()].filter(i => i >= r[0] && i < r[1]).length;
+    const discoveredBefore = pr ? [...firstPlays().values()].filter(i => i >= pr.range[0] && i < pr.range[1]).length : 0;
+    const time = now.timed > now.plays / 2 ? now.seconds / now.timed * now.plays : 0;
+
+    const latest = `<a class="latest" href="${link('track', t.key)}">${art('track', t.key, 'big')}
+        <span><span class="label">Last played, <span id="ago">${ago(playDate(last))}</span></span>
+        <strong>${esc(t.title)}</strong><span>${esc(t.artists.join(', '))}</span>
+        ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}</span></a>`;
+    if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
+
+    const { cols, unit } = buckets(p.from, p.to, span(...r));
+    const elapsed = cols.length - (unit === 'day' ? cols.filter((c, i) => plusDays(p.from, i) > new Date()).length : 0);
+    const best = cols.reduce((a, b) => b.n > a.n ? b : a);
+    const summary = (time ? `About ${duration(time)} of music. ` : '') + (unit === 'day'
+        ? `Around ${num(Math.round(now.plays / Math.max(1, elapsed)))} a day. Most were ${best.full} (${num(best.n)}).`
+        : `Most were ${best.full} (${num(best.n)}).`);
+    const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
+    const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
+
+    return `${latest}${periodBar(p, 'overview')}
+    <section>
+        <p class="total"><strong>${num(now.plays)}</strong> plays ${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
+        ${columns(cols, summary)}
+        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${fig(discovered, 'New artists', discoveredBefore)}</dl>
+        ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
+    </section>
+    ${albums.length ? `<section><h2>Top albums ${more('album')}</h2>
+        <ol class="covers">${albums.slice(0, 9).map(e => `<li><a href="${link('album', e.key)}">${art('album', e.key)}<span class="name">${esc(nameOf('album', e.key))}</span><span class="by">${esc(byline('album', e.key))}</span><span class="by">${plays(e.n)}</span></a></li>`).join('')}</ol></section>` : ''}
+    <div class="two">
+        <section><h2>Top artists ${more('artist')}</h2>${rows('artist', ranked(now.artist).slice(0, 5))}</section>
+        <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 5))}</section>
+    </div>`;
+}
+
+const KINDS = [['artist', 'Artists'], ['album', 'Albums'], ['track', 'Tracks']];
+function chartRows() {
+    const p = current(), k = state.kind;
+    const all = ranked(tally(range(p.from, p.to))[k]);
+    const pr = previousRange(p);
+    const old = pr ? new Map(ranked(tally(pr.range)[k]).map(e => [e.key, e.rank])) : null;
+    const q = state.find.trim().toLowerCase();
+    const list = q ? all.filter(e => e.key.toLowerCase().includes(q)) : all;
+    if (!list.length) return `<p class="quiet">${q ? 'No match in this period.' : 'Nothing played in this stretch.'}</p>`;
+    const move = e => {
+        if (!old || !old.size) return '';
+        const was = old.get(e.key);
+        if (!was) return '<small>new</small>';
+        const d = was - e.rank;
+        return d ? `<small class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</small>` : '<small>–</small>';
+    };
+    return `<ol class="rows">${list.slice(0, state.shown).map(e => row(k, e, all[0].n, move(e))).join('')}</ol>
+        ${list.length > state.shown ? `<button type="button" class="button" id="more">Show more (${num(list.length - state.shown)} left)</button>` : ''}`;
+}
+function chartsView() {
+    const p = current();
+    return `${periodBar(p, 'charts/' + state.kind)}
+    <div class="controls"><div class="seg" role="group" aria-label="Chart">${KINDS.map(([k, n]) => `<a href="#/charts/${k}" ${k === state.kind ? 'aria-current="true"' : ''}>${n}</a>`).join('')}</div>
+    <input type="search" id="find" placeholder="Search ${state.kind}s" aria-label="Search ${state.kind}s" value="${esc(state.find)}" autocomplete="off"></div>
+    <div id="list">${chartRows()}</div>`;
+}
+
+/* Plays, drawn like a line diagram: every track is a stop, and a break in the line is a break in listening. */
+const GAP = 30 * 60;
+let playsEnd = 0;
+function playList(end, count) {
+    const start = Math.max(0, end - count);
+    let html = '', day = '';
+    for (let i = end - 1; i >= start; i--) {
+        const d = playDate(i), k = ymd(d), t = DB.tracks[DB.refs[i]];
+        if (k !== day) {
+            if (day) html += '</ol>';
+            const [a, b] = range(midnight(d), plusDays(midnight(d), 1));
+            // a day that carries on from the previous batch already has its heading
+            const carried = i === end - 1 && b > end;
+            html += `${carried ? '' : `<h2 class="day">${DAYS[weekday(d)]} ${longDate(d)} <span>${plays(b - a)}</span></h2>`}<ol class="line">`;
+            day = k;
+        }
+        const older = i > 0 && DB.times[i] - DB.times[i - 1] <= GAP && ymd(playDate(i - 1)) === k;
+        html += `<li class="${older ? '' : 'end'}"><a class="row" href="${link('track', t.key)}">${art('track', t.key)}
+            <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span></span><time>${clock(d)}</time></a></li>`;
+    }
+    playsEnd = start;
+    return html + (day ? '</ol>' : '');
+}
+let watcher;
+function playsView(q) {
+    const day = q.get('day');
+    const end = day ? seek(plusDays(fromYmd(day), 1)) : DB.times.length;
+    setTimeout(() => {
+        const foot = $('#older');
+        if (!foot) return;
+        watcher = new IntersectionObserver(es => {
+            if (!es[0].isIntersecting) return;
+            if (!playsEnd) return foot.remove();
+            foot.insertAdjacentHTML('beforebegin', playList(playsEnd, 100));
+            watcher.unobserve(foot); watcher.observe(foot);
+        }, { rootMargin: '800px' });
+        watcher.observe(foot);
+    });
+    return `<div class="bar-head"><h1>${day ? `Up to ${longDate(fromYmd(day))}` : 'Every play'}</h1>
+        <label>Jump to <input type="date" id="jump" value="${day || ''}" min="${ymd(playDate(0))}" max="${ymd(new Date())}"></label></div>
+        ${playList(end, 100) || '<p class="quiet">Nothing before this date.</p>'}<div id="older"></div>`;
+}
+
+function streaks([a, b]) {
+    const days = new Map();
+    for (let i = a; i < b; i++) { const k = ymd(playDate(i)); days.set(k, (days.get(k) || 0) + 1); }
+    let best = 0, run = 0, prev = null, bestEnd = null;
+    for (const k of days.keys()) {
+        const d = fromYmd(k);
+        run = prev && ymd(plusDays(prev, 1)) === k ? run + 1 : 1;
+        if (run > best) { best = run; bestEnd = d; }
+        prev = d;
+    }
+    return { days, best, bestEnd };
+}
+
+function habits() {
+    const p = current(), r = range(p.from, p.to), n = r[1] - r[0];
+    if (!n) return periodBar(p, 'habits') + '<p class="quiet">Nothing played in this stretch.</p>';
+
+    const grid = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const repeat = { n: 0 }, sit = { n: 0 };
+    let rep = 0, from = r[0];
+    for (let i = r[0]; i < r[1]; i++) {
+        const d = playDate(i);
+        grid[weekday(d)][d.getHours()]++;
+        rep = i > r[0] && DB.refs[i] === DB.refs[i - 1] ? rep + 1 : 1;
+        if (rep > repeat.n) { repeat.n = rep; repeat.ref = DB.refs[i]; }
+        if (i > r[0] && DB.times[i] - DB.times[i - 1] > GAP) from = i;
+        if (i - from + 1 > sit.n) { sit.n = i - from + 1; sit.from = from; sit.to = i; }
+    }
+    const peak = Math.max(...grid.flat());
+    const byDay = grid.map(h => h.reduce((a, b) => a + b)), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, g) => a + g[h], 0));
+    const topDay = byDay.indexOf(Math.max(...byDay)), topHour = byHour.indexOf(Math.max(...byHour));
+    const level = (v, max) => v ? Math.max(1, Math.ceil(v / max * 5)) : 0;
+    const intro = `${DAYS[topDay]} is the busiest day, and ${hourName(topHour)} the busiest hour.`;
+
+    const st = streaks(r), busiest = [...st.days].reduce((a, b) => b[1] > a[1] ? b : a);
+    const all = streaks([Math.max(0, seek(plusDays(midnight(new Date()), -1500))), DB.times.length]);
+    let live = 0, d = midnight(new Date());
+    if (!all.days.has(ymd(d))) d = plusDays(d, -1);
+    while (all.days.has(ymd(d))) { live++; d = plusDays(d, -1); }
+    const possible = Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY));
+
+    const now = tally(r), artists = ranked(now.artist);
+    const rt = DB.tracks[repeat.ref];
+    const share = Math.round(artists.slice(0, 10).reduce((a, e) => a + e.n, 0) / artists.reduce((a, e) => a + e.n, 0) * 100);
+    const fact = (label, value, note = '') => `<div><dt>${label}</dt><dd>${value}${note ? `<span>${note}</span>` : ''}</dd></div>`;
+    const day = k => `<a href="#/plays?day=${k}">${longDate(fromYmd(k))}</a>`;
+
+    const fresh = [...firstPlays()].filter(([, i]) => i >= r[0] && i < r[1]).map(([key]) => ({ key, n: now.artist.get(key) || 0 }))
+        .sort((a, b) => b.n - a.n).slice(0, 6).map((e, i) => ({ ...e, rank: i + 1 }));
+
+    // calendar for the year this period ends in
+    const calYear = new Date(Math.min(p.to - 1, Date.now())).getFullYear();
+    const y = streaks(range(new Date(calYear, 0, 1), new Date(calYear + 1, 0, 1)));
+    const yMax = Math.max(...y.days.values());
+    let cells = '', months = '';
+    const first = weekday(new Date(calYear, 0, 1));
+    for (let c = new Date(calYear, 0, 1), i = 0; c.getFullYear() === calYear; c = plusDays(c, 1), i++) {
+        const v = y.days.get(ymd(c)) || 0, wk = Math.floor((i + first) / 7) + 1;
+        cells += `<i class="l${level(v, yMax)}" style="grid-area:${weekday(c) + 2}/${wk}" data-say="${plays(v)} on ${longDate(c)}"></i>`;
+        if (c.getDate() === 1) months += `<span style="grid-area:1/${wk}/2/span 4">${MONTHS[c.getMonth()].slice(0, 3)}</span>`;
+    }
+
+    const total = DB.times.length, gap = [100, 500, 1000, 2500, 5000, 10000, 25000, 50000].find(g => total / g <= 8) || 100000;
+    const marks = [0];
+    for (let m = gap; m <= total; m += gap) marks.push(m - 1);
+
+    return `${periodBar(p, 'habits')}
+    <section data-readout><h2>Time of day</h2><p class="readout" aria-live="polite">${intro}</p>
+        <div class="heat" role="img" aria-label="${intro}">${grid.map((hrs, w) => `<b style="grid-area:${w + 1}/1">${DAYS[w].slice(0, 3)}</b>${hrs.map((v, h) => `<i class="l${level(v, peak)}" data-say="${plays(v)} on ${DAYS[w]}s between ${hourName(h)} and ${hourName((h + 1) % 24)}"></i>`).join('')}`).join('')}
+        ${[0, 6, 12, 18].map(h => `<em style="grid-area:8/${h + 2}/9/span 4">${hourName(h)}</em>`).join('')}</div></section>
+    <section><h2>Records</h2><dl class="facts">
+        ${fact('Days with music', `${num(st.days.size)} of ${num(possible)}`)}
+        ${fact('Longest streak', `${st.best} ${st.best === 1 ? 'day' : 'days'}`, `up to ${longDate(st.bestEnd)}`)}
+        ${fact('Streak right now', live ? `${live} ${live === 1 ? 'day' : 'days'}` : 'None')}
+        ${fact('Busiest day', plays(busiest[1]), day(busiest[0]))}
+        ${fact('Longest sitting', duration(DB.times[sit.to] - DB.times[sit.from] + (DB.tracks[DB.refs[sit.to]].length || 0)), `${plays(sit.n)}, ${day(ymd(playDate(sit.from)))}`)}
+        ${repeat.n > 1 ? fact('Most repeats in a row', `${repeat.n} times`, `<a href="${link('track', rt.key)}">${esc(rt.title)}</a>`) : ''}
+        ${artists.length > 10 ? fact('Top 10 artists', `${share}%`, 'of everything played') : ''}
+    </dl></section>
+    <section data-readout><h2>${calYear}, day by day</h2><p class="readout" aria-live="polite">Stronger colour means more plays. The most in one day was ${num(yMax)}.</p>
+        <div class="scroll"><div class="cal">${months}${cells}</div></div></section>
+    <div class="two">
+    <section><h2>New artists</h2>${fresh.length ? rows('artist', fresh) : '<p class="quiet">Nobody new this time.</p>'}</section>
+    <section><h2>Milestones</h2><ol class="rows">${marks.reverse().slice(0, 7).map(i => {
+        const t = DB.tracks[DB.refs[i]];
+        return `<li><a class="row" href="${link('track', t.key)}">${art('track', t.key)}<span class="what"><span class="name">${i ? `Play ${num(i + 1)}` : 'The first play'}</span><span class="by">${esc(t.title)}, ${esc(t.artists.join(', '))}</span></span><time>${longDate(playDate(i))}</time></a></li>`;
+    }).join('')}</ol></section></div>`;
+}
+
+function detail(type, key) {
+    const match = new Set();
+    DB.tracks.forEach((t, i) => {
+        if (type === 'track' ? t.key === key : type === 'album' ? t.album && t.album.key === key : credited(t).includes(key) || t.artists.includes(key)) match.add(i);
+    });
+    const at = [];
+    DB.refs.forEach((ref, i) => { if (match.has(ref)) at.push(i); });
+    if (!at.length) return '<h1>Not found</h1><p>There are no plays for this. <a href="#/charts">Back to the charts</a></p>';
+
+    const counts = { track: new Map(), album: new Map() };
+    at.forEach(i => {
+        const t = DB.tracks[DB.refs[i]];
+        counts.track.set(t.key, (counts.track.get(t.key) || 0) + 1);
+        if (t.album) counts.album.set(t.album.key, (counts.album.get(t.album.key) || 0) + 1);
+    });
+    const place = ranked(tally([0, DB.times.length])[type]).find(e => e.key === key);
+    const first = playDate(at[0]), last = playDate(at[at.length - 1]);
+    const { cols } = buckets(first, plusDays(midnight(new Date()), 1), at);
+    const best = cols.reduce((a, b) => b.n > a.n ? b : a);
+    cols.forEach(c => { delete c.href; });
+
+    const who = a => `<a href="${link('artist', a)}">${esc(a)}</a>`;
+    let sub = 'Artist', maloja;
+    const qs = new URLSearchParams();
+    if (type === 'artist') { qs.append('artist', key); maloja = 'artist'; }
+    else if (type === 'album') {
+        const a = albumInfo(key);
+        sub = `Album by ${a.artists.map(who).join(', ') || 'various artists'}`;
+        a.artists.forEach(x => qs.append('albumartist', x)); qs.append('albumtitle', a.title); maloja = 'album';
+    } else {
+        const t = trackInfo(key);
+        sub = `${t.artists.map(who).join(', ')}${t.album ? `<br>on <a href="${link('album', t.album.key)}">${esc(t.album.title)}</a>` : ''}`;
+        t.artists.forEach(x => qs.append('trackartist', x)); qs.append('title', t.title); maloja = 'track';
+    }
+    const word = { artist: 'artists', album: 'albums', track: 'tracks' }[type];
+    return `<a class="back" href="#/charts/${type}">All ${word}</a>
+    <div class="hero">${art(type, key, 'huge')}<div><h1>${esc(nameOf(type, key))}</h1><p>${sub}</p>
+        <p class="total"><strong>${num(at.length)}</strong> ${at.length === 1 ? 'play' : 'plays'}</p>
+        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}</div></div>
+    <dl class="figures dates"><div><dt>First played</dt><dd>${longDate(first)}</dd></div><div><dt>Last played</dt><dd>${longDate(last)}</dd></div></dl>
+    <section>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
+    ${type === 'track' ? '' : `<div class="two"><section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>
+    ${type === 'artist' && counts.album.size ? `<section><h2>Albums</h2>${rows('album', ranked(counts.album).slice(0, 10))}</section>` : ''}</div>`}
+    <p><a href="${SERVER}/${maloja}?${esc(qs.toString())}">See this in Maloja</a></p>`;
+}
+
+/* ---------- routing ---------- */
+
+function render(keepScroll) {
+    if (!DB.times.length) return;
+    if (watcher) watcher.disconnect();
+    charts.length = 0;
+    const [path, query] = location.hash.slice(2).split('?');
+    const [view, ...rest] = path.split('/');
+    const arg = decodeURIComponent(rest.join('/')), q = new URLSearchParams(query);
+    if (TYPES.some(([t]) => t === q.get('p'))) {
+        state.p = q.get('p');
+        state.d = /^\d{4}-\d\d-\d\d$/.test(q.get('d') || '') ? q.get('d') : null;
+    }
+    let tab = view, html;
+    if (view === 'charts') {
+        if (KINDS.some(([k]) => k === arg) && arg !== state.kind) { state.kind = arg; state.find = ''; }
+        if (!keepScroll) state.shown = 50;
+        html = chartsView();
+    } else if (view === 'plays') html = playsView(q);
+    else if (view === 'habits') html = habits();
+    else if (['artist', 'album', 'track'].includes(view)) { html = detail(view, arg); tab = 'charts'; }
+    else { html = overview(); tab = 'overview'; }
+    main.innerHTML = html;
+    document.querySelectorAll('.tabs a').forEach(a => a.dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
+    const cal = $('.scroll', main);
+    if (cal) cal.scrollLeft = cal.scrollWidth * (new Date().getMonth() / 12) - cal.clientWidth / 2;
+}
+
+const scrolls = new Map(); // so going back lands where you were
+let lastHash = location.hash, popping = false;
+if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
+addEventListener('popstate', () => { popping = true; });
+let clicked = false;
+document.addEventListener('click', e => { if (e.target.closest('a[href^="#"]')) clicked = true; });
+addEventListener('scroll', () => { if (location.hash === lastHash) scrolls.set(lastHash, scrollY); }, { passive: true });
+const viewOf = h => h.slice(2).split('?')[0].split('/')[0] || 'overview';
+addEventListener('hashchange', () => {
+    const back = popping && !clicked;
+    const same = viewOf(lastHash) === viewOf(location.hash) && ['overview', 'charts', 'habits'].includes(viewOf(lastHash));
+    const y = scrollY;
+    lastHash = location.hash;
+    render();
+    // changing the period keeps your place, opening something new starts at the top
+    scrollTo(0, back ? scrolls.get(lastHash) || 0 : same ? y : 0);
+    popping = clicked = false;
+});
+
+main.addEventListener('input', e => {
+    if (e.target.id === 'find') { state.find = e.target.value; state.shown = 50; $('#list').innerHTML = chartRows(); }
+});
+main.addEventListener('change', e => {
+    if (e.target.id === 'jump') location.hash = e.target.value ? `#/plays?day=${e.target.value}` : '#/plays';
+});
+main.addEventListener('click', e => {
+    if (e.target.id === 'more') { state.shown += 100; $('#list').innerHTML = chartRows(); }
+    if (e.target.id === 'retry') sync(true);
+});
+
+/* ---------- keeping up to date ---------- */
+
+const status = $('#sync');
+let busy = false;
+function stamp() {
+    status.textContent = `Up to date as of ${clock(new Date(DB.checked))}${new Date() - DB.checked > DAY ? ' on ' + longDate(new Date(DB.checked)) : ''}`;
+}
+
+async function sync(full) {
+    if (busy) return;
+    busy = true;
+    const first = !DB.times.length;
+    try {
+        let changed = true;
+        if (first || full || Date.now() - DB.full > FULL_RELOAD_MS) {
+            if (first) main.innerHTML = '<div class="loading"><p>Getting every play from Maloja. This only happens the first time.</p><progress></progress></div>';
+            await fetchAll((n, total) => {
+                const bar = $('progress', main);
+                if (bar) { bar.max = total || 1; bar.value = n; }
+                status.textContent = `${num(n)} of ${num(total)} plays`;
+            });
+        } else changed = await fetchNew();
+        if (changed) {
+            await save();
+            if (!DB.times.length) main.innerHTML = '<p>Maloja is up, but it has no plays yet.</p>';
+            // don't pull the page out from under someone reading or typing
+            else if (first || full || (scrollY < 200 && !main.contains(document.activeElement) && viewOf(location.hash) !== 'plays')) render(true);
+        }
+        stamp();
+    } catch (err) {
+        console.error(err);
+        if (first) {
+            main.innerHTML = `<h1>Can't reach Maloja</h1><p>${navigator.onLine ? 'The server might be down, or it might be refusing requests from this site.' : 'You look to be offline.'}</p><p><button type="button" class="button" id="retry">Try again</button></p>`;
+            status.textContent = '';
+        } else status.textContent = `Can't reach Maloja. Showing plays up to ${longDate(playDate(DB.times.length - 1))}, ${clock(playDate(DB.times.length - 1))}.`;
+    } finally { busy = false; }
+}
+
+$('#reload').onclick = () => sync(true);
+setInterval(() => {
+    const el = $('#ago');
+    if (el && DB.times.length) el.textContent = ago(playDate(DB.times.length - 1));
+    if (!document.hidden && DB.times.length) sync();
+}, POLL_MS);
+document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && DB.times.length && Date.now() - DB.checked > POLL_MS) sync();
+});
+
+let installer;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); installer = e; $('#install').hidden = false; });
+$('#install').onclick = async () => { installer.prompt(); await installer.userChoice; $('#install').hidden = true; };
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => { });
+
+(async () => {
+    const kept = await load();
+    if (kept && kept.times.length) {
+        DB = kept;
+        trackIndex = new Map(DB.tracks.map((t, i) => [t.key, i]));
+        render();
+        stamp();
+    }
+    sync();
+})();
