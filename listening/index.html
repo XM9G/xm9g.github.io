@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <!-- Maloja redirects artwork to http://, which would be blocked on an https page -->
+    <meta http-equiv="Content-Security-Policy" content="upgrade-insecure-requests">
+    <title>Listening - Billy Evans</title>
+    <meta name="description" content="Everything Billy has been playing, straight from Maloja.">
+    <meta name="theme-color" content="#1a1c3d">
+    <link rel="manifest" href="manifest.webmanifest">
+    <link rel="icon" href="icons/icon-192.png">
+    <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-title" content="Listening">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Lexend+Deca:wght@400;600&display=swap">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <header class="top">
+        <div class="wrap">
+            <a class="home" href="/">Billy Evans</a>
+            <nav class="tabs" aria-label="Sections">
+                <a href="#/overview" data-tab="overview"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V11M10 20V4M16 20v-6M21 20H3"/></svg>Overview</a>
+                <a href="#/charts" data-tab="charts"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h12M9 12h9M9 18h6M4 5v14"/></svg>Charts</a>
+                <a href="#/plays" data-tab="plays"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v18M12 7h9M12 17h9"/><circle cx="6" cy="7" r="2.5"/><circle cx="6" cy="17" r="2.5"/></svg>Plays</a>
+                <a href="#/habits" data-tab="habits"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>Habits</a>
+            </nav>
+        </div>
+    </header>
+
+    <main class="wrap" id="main" tabindex="-1">
+        <noscript>This page needs JavaScript. The plain version is at <a href="https://maljoa.xm9g.net/">maljoa.xm9g.net</a>.</noscript>
+    </main>
+
+    <footer class="wrap foot">
+        <p id="sync" role="status"></p>
+        <p>
+            <button type="button" class="link" id="reload">Reload all plays</button>
+            <button type="button" class="link" id="install" hidden>Install app</button>
+            <a href="https://maljoa.xm9g.net/">Open Maloja</a>
+        </p>
+    </footer>
+
+    <script src="app.js"></script>
+</body>
+
+</html>
