@@ -214,6 +214,9 @@ h2 {
 .what { flex: 1; min-width: 0; }
 .what .name, .what .by { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .what .by { font-size: .84rem; }
+.from { font-size: .78rem; color: var(--soft); white-space: nowrap; }
+.what .from, .latest .from { display: flex; align-items: center; gap: 5px; margin-top: 2px; }
+.from svg { flex: none; width: 13px; height: 13px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linejoin: round; }
 .bar { display: block; margin-top: 5px; background: #505050; }
 .bar i { display: block; height: 5px; background: var(--mark); }
 .n { font-variant-numeric: tabular-nums; }

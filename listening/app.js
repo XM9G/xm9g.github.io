@@ -417,6 +417,20 @@ document.addEventListener('load', e => {
     missing.delete(img.src.split('#')[0]);
 }, true);
 
+// what a play was sent from, named by the API keys in Maloja
+const SOURCES = {
+    phone: 'M7 2.5h10v19H7zM11 18.5h2',
+    pc: 'M3 4h18v12H3zM12 16v4M8 20h8',
+    laptop: 'M5 5h14v10H5zM2 19h20',
+    browser: 'M3 4h18v16H3zM3 9h18',
+    minecraft: 'M12 2.5l8.5 4.8v9.4L12 21.5l-8.5-4.8V7.3zM3.5 7.3L12 12l8.5-4.7M12 12v9.5',
+};
+const sourceName = i => { const f = DB.from && DB.from[i]; return f ? capital(f) : ''; };
+function source(i) {
+    const name = sourceName(i);
+    return name && `<span class="from"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${SOURCES[name.toLowerCase()] || 'M4 17V7M9 20V4M14 16V8M19 18V6'}"/></svg><span class="sr">Played from </span>${esc(name)}</span>`;
+}
+
 const link = (type, key) => `#/${type}/${encodeURIComponent(key)}`;
 const nameOf = (type, key) => type === 'artist' ? key : key.split(SEP)[0];
 const byline = (type, key) => type === 'track' ? trackInfo(key).artists.join(', ')
@@ -600,7 +614,7 @@ function overview() {
     const latest = `<a class="latest" href="${link('track', t.key)}">${art('track', t.key, 'big')}
         <span><span class="label">Last played, <span id="ago">${ago(playDate(last))}</span></span>
         <strong>${esc(t.title)}</strong><span>${esc(t.artists.join(', '))}</span>
-        ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}</span></a>`;
+        ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${source(last)}</span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
     const { cols, unit } = buckets(p.from, p.to, span(...r));
@@ -669,7 +683,7 @@ function playList(end, count) {
         }
         const older = i > 0 && DB.times[i] - DB.times[i - 1] <= GAP && ymd(playDate(i - 1)) === k;
         html += `<li class="${older ? '' : 'end'}"><a class="row" href="${link('track', t.key)}">${art('track', t.key)}
-            <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span></span><time>${clock(d)}</time></a></li>`;
+            <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span>${source(i)}</span><time>${clock(d)}</time></a></li>`;
     }
     playsEnd = start;
     return html + (day ? '</ol>' : '');
