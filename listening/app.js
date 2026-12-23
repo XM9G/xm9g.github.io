@@ -264,6 +264,41 @@ function albumInfo(key) {
 }
 const trackInfo = key => DB.tracks[trackIndex.get(key)];
 
+/* ---------- gold, platinum and diamond ----------
+   Maloja's own limits, always counted over all time. Artists wear the best one
+   that any of their tracks or albums has earned. */
+
+const CERTS = ['gold', 'platinum', 'diamond'];
+const LIMITS = { track: [250, 500, 1000], album: [500, 750, 1500] };
+const certLevel = (type, n) => LIMITS[type].filter(x => n >= x).length; // 0 for none, 3 for diamond
+
+let certCache;
+function certs() {
+    if (certCache && certCache.db === DB && certCache.len === DB.times.length) return certCache;
+    const all = tally([0, DB.times.length]), artist = new Map();
+    const lift = (names, level) => { if (level) names.forEach(a => artist.set(a, Math.max(level, artist.get(a) || 0))); };
+    all.track.forEach((n, key) => lift(credited(trackInfo(key)), certLevel('track', n)));
+    all.album.forEach((n, key) => lift(albumInfo(key).artists.map(a => DB.ids.parent[a] || a), certLevel('album', n)));
+    certCache = { db: DB, len: DB.times.length, track: all.track, album: all.album, artist };
+    return certCache;
+}
+const certOf = (type, key) => CERTS[(type === 'artist' ? certs().artist.get(key) || 0 : certLevel(type, certs()[type].get(key) || 0)) - 1];
+const capital = s => s[0].toUpperCase() + s.slice(1);
+const disc = '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="11"/><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.5"/></svg>';
+function certMark(type, key) {
+    const c = certOf(type, key);
+    return c ? `<span class="cert ${c}" title="${capital(c)}">${disc}<span class="sr">${capital(c)}</span></span>` : '';
+}
+
+// on a track or album page: what it has, and how far off the next one is
+function certProgress(type, key, n) {
+    const have = certOf(type, key);
+    const badge = have ? `<p class="award ${have}">${disc}${capital(have)}${type === 'artist' ? '' : ` ${type}`}</p>` : '';
+    if (type === 'artist') return badge;
+    const level = certLevel(type, n), next = LIMITS[type][level];
+    return badge + (next ? `<div class="next ${CERTS[level]}"><span class="bar"><i style="width:${(n / next * 100).toFixed(1)}%"></i></span>${plays(next - n)} to ${CERTS[level]}</div>` : '');
+}
+
 /* ---------- small pieces of markup ---------- */
 
 const initials = s => s.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -319,7 +354,7 @@ function row(type, e, max, extra = '') {
     const by = byline(type, e.key);
     return `<li><a class="row" href="${link(type, e.key)}">
         <span class="rank">${e.rank}${extra}</span>${art(type, e.key)}
-        <span class="what"><span class="name">${esc(nameOf(type, e.key))}</span>${by ? `<span class="by">${esc(by)}</span>` : ''}
+        <span class="what"><span class="title"><span class="name">${esc(nameOf(type, e.key))}</span>${certMark(type, e.key)}</span>${by ? `<span class="by">${esc(by)}</span>` : ''}
         <span class="bar"><i style="width:${(e.n / max * 100).toFixed(1)}%"></i></span></span>
         <span class="n">${num(e.n)}</span></a></li>`;
 }
@@ -327,8 +362,39 @@ const rows = (type, list) => list.length
     ? `<ol class="rows">${list.map(e => row(type, e, list[0].n)).join('')}</ol>`
     : '<p class="quiet">Nothing here yet.</p>';
 
-const cards = (type, list) => `<ol class="cards">${list.slice(0, 6).map(e => `<li><a href="${link(type, e.key)}">${art(type, e.key)}
-    <span class="name">${esc(nameOf(type, e.key))}</span>${type === 'album' ? `<span class="by">${esc(byline(type, e.key))}</span>` : ''}<span class="by">${plays(e.n)}</span></a></li>`).join('')}</ol>`;
+// without: an artist whose name would only repeat under each of their albums
+const cards = (type, list, without) => `<ol class="cards">${list.map(e => {
+    const by = type === 'album' && byline(type, e.key);
+    return `<li><a href="${link(type, e.key)}"><span class="cover">${art(type, e.key)}${certMark(type, e.key)}</span>
+    <span class="name">${esc(nameOf(type, e.key))}</span>${by && by !== without ? `<span class="by">${esc(by)}</span>` : ''}<span class="by">${plays(e.n)}</span></a></li>`;
+}).join('')}</ol>`;
+
+/* ---------- albums, as a grid of covers or a list ---------- */
+
+const SOME = 12;
+let albumLook = 'grid', albumSet = null;
+try { albumLook = localStorage.getItem('albums') === 'list' ? 'list' : 'grid'; } catch { /* storage is off */ }
+
+function albumBody() {
+    const { list, all, without } = albumSet, some = all ? list : list.slice(0, SOME);
+    return (albumLook === 'grid' ? cards('album', some, without) : rows('album', some))
+        + (without && some.length < list.length ? `<button type="button" class="button more-albums">Show all ${num(list.length)}</button>` : '');
+}
+function albumSection(title, list, extra = '', without = '') {
+    albumSet = { list, without, all: false };
+    const pick = (look, label, path) => `<button type="button" data-look="${look}" aria-pressed="${albumLook === look}" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
+    return `<section><h2>${title}<span class="tools">${extra}<span class="look">${pick('grid', 'Grid', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z')}${pick('list', 'List', 'M9 6h12M9 12h12M9 18h12M4 6h1M4 12h1M4 18h1')}</span></span></h2><div id="albums">${albumBody()}</div></section>`;
+}
+main.addEventListener('click', e => {
+    const look = e.target.closest('[data-look]');
+    if (look) {
+        albumLook = look.dataset.look;
+        try { localStorage.setItem('albums', albumLook); } catch { /* storage is off */ }
+        main.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b === look));
+    } else if (e.target.closest('.more-albums')) albumSet.all = true;
+    else return;
+    $('#albums').innerHTML = albumBody();
+});
 
 /* ---------- column chart ---------- */
 
@@ -481,8 +547,8 @@ function overview() {
         <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
     </section>
-    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist))}</section>
-    ${albums.length ? `<section><h2>Top albums ${more('album')}</h2>${cards('album', albums)}</section>` : ''}
+    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6))}</section>
+    ${albums.length ? albumSection('Top albums', albums, more('album')) : ''}
     <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10))}</section>`;
 }
 
@@ -690,13 +756,13 @@ function detail(type, key) {
     }
     const word = { artist: 'artists', album: 'albums', track: 'tracks' }[type];
     return `<a class="back" href="#/charts/${type}">All ${word}</a>
-    <div class="hero">${art(type, key, 'huge')}<div><h1>${esc(nameOf(type, key))}</h1><p>${sub}</p>
+    <div class="hero ${certOf(type, key) || ''}">${art(type, key, 'huge')}<div><h1>${esc(nameOf(type, key))}</h1><p>${sub}</p>
         <p class="total"><strong>${num(at.length)}</strong> ${at.length === 1 ? 'play' : 'plays'}</p>
-        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}</div></div>
+        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}${certProgress(type, key, at.length)}</div></div>
     <dl class="figures dates"><div><dt>First played</dt><dd>${longDate(first)}</dd></div><div><dt>Last played</dt><dd>${longDate(last)}</dd></div></dl>
     <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
-    ${type === 'track' ? '' : `<div class="two"><section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>
-    ${type === 'artist' && counts.album.size ? `<section><h2>Albums</h2>${rows('album', ranked(counts.album).slice(0, 10))}</section>` : ''}</div>`}
+    ${type === 'artist' && counts.album.size ? albumSection('Albums', ranked(counts.album), '', key) : ''}
+    ${type === 'track' ? '' : `<section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>`}
     <p><a href="${SERVER}/${maloja}?${esc(qs.toString())}">See this in Maloja</a></p>`;
 }
 
