@@ -550,8 +550,8 @@ function columns(cols, summary) {
     return `<figure class="chart" data-chart="${id}" tabindex="0" role="group" aria-label="Plays chart. Use the arrow keys to read each column.">
         <figcaption aria-live="polite">${summary}</figcaption>
         <div class="plot"><span class="grid" style="bottom:100%"><em>${num(top)}</em></span><span class="grid" style="bottom:50%"><em>${num(top / 2)}</em></span>
-        <div class="cols">${cols.map((c, i) => `<span data-i="${i}"><i style="height:${c.n / top * 100}%"></i></span>`).join('')}</div></div>
-        <div class="ticks" aria-hidden="true">${cols.map(c => `<span>${c.tick ? `<em>${c.tick}</em>` : ''}</span>`).join('')}</div>
+        <div class="cols${cols.length > 62 ? ' thin' : ''}">${cols.map((c, i) => `<span data-i="${i}"><i style="height:${c.n / top * 100}%"></i></span>`).join('')}</div></div>
+        <div class="ticks${cols.length > 62 ? ' thin' : ''}" aria-hidden="true">${cols.map(c => `<span>${c.tick ? `<em>${c.tick}</em>` : ''}</span>`).join('')}</div>
     </figure>`;
 }
 
@@ -569,6 +569,13 @@ function readColumn(fig, i) {
 main.addEventListener('pointerover', e => {
     const col = e.target.closest('.cols > span');
     if (col) readColumn(col.closest('.chart'), +col.dataset.i);
+});
+// a finger can slide along the chart
+main.addEventListener('pointermove', e => {
+    const cols = e.pointerType === 'touch' && e.target.closest('.cols');
+    if (!cols) return;
+    const col = document.elementsFromPoint(e.clientX, e.clientY).find(x => x.matches('.cols > span'));
+    if (col && col.parentNode === cols && !col.classList.contains('on')) readColumn(cols.closest('.chart'), +col.dataset.i);
 });
 main.addEventListener('click', e => {
     const col = e.target.closest('.cols > span');
@@ -596,9 +603,9 @@ function say(cell) {
 }
 
 // Split a stretch of time into days, months or years depending on how long it is
-function buckets(from, to, indexes) {
+function buckets(from, to, indexes, mostDays = 62) {
     const days = Math.round((to - from) / DAY);
-    const unit = days <= 62 ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
+    const unit = days <= mostDays ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
     const cols = [], at = new Map();
     let d = unit === 'day' ? midnight(from) : new Date(from.getFullYear(), unit === 'month' ? from.getMonth() : 0, 1);
     const keyOf = x => unit === 'day' ? ymd(x) : unit === 'month' ? ymd(x).slice(0, 7) : ymd(x).slice(0, 4);
@@ -608,7 +615,9 @@ function buckets(from, to, indexes) {
         const c = { n: 0 };
         if (unit === 'day') {
             c.full = `on ${DAYS[weekday(d)]} ${longDate(d)}`;
-            c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
+            // over a few months, only name the months
+            if (days > 62) c.tick = dd === 1 || !cols.length && plusDays(d, 10).getMonth() === mm ? MONTHS[mm].slice(0, 3) : '';
+            else c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
             c.href = `#/plays?day=${key}`; c.go = 'See them';
         } else if (unit === 'month') {
             c.full = `in ${MONTHS[mm]} ${yy}`;
@@ -669,7 +678,7 @@ function overview() {
         ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}</span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
-    const { cols } = buckets(p.from, p.to, span(...r));
+    const { cols } = buckets(p.from, p.to, span(...r), p.type === 'all' ? 366 : 62);
     const days = Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY));
     const best = cols.reduce((a, b) => b.n > a.n ? b : a);
     const timeBefore = before && listened(before.seconds, before.timed, before.plays);

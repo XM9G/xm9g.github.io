@@ -136,12 +136,15 @@ h2 {
 .grid em { position: absolute; right: 0; top: 2px; font: inherit; font-size: .74rem; color: var(--soft); }
 .cols, .ticks { display: flex; padding-right: 40px; }
 .cols { position: absolute; inset: 0; }
-.cols > span { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; touch-action: manipulation; }
+.cols > span { flex: 1; min-width: 0; height: 100%; display: flex; align-items: flex-end; justify-content: center; padding: 0 1px; touch-action: pan-y pinch-zoom; }
+.cols.thin > span { padding: 0 .4px; }
+.cols.thin i { border-radius: 1px 1px 0 0; }
 .cols i { width: 100%; max-width: 24px; background: var(--mark); border-radius: 2px 2px 0 0; }
 .cols .on i { background: var(--hot); }
 .cols .on { background: var(--head); }
 .ticks { height: 20px; }
 .ticks > span { flex: 1; min-width: 0; display: flex; justify-content: center; }
+.ticks.thin > span:first-child { justify-content: flex-start; }
 .ticks em { font: inherit; font-size: .74rem; color: var(--soft); white-space: nowrap; margin-top: 3px; }
 
 /* cards, like the photo cards on the rail site */
