@@ -237,6 +237,10 @@ input[type=search] { width: 100%; }
 .line li { position: relative; padding-left: 28px; }
 .line li::before { content: ''; position: absolute; left: 9px; width: 6px; top: 50%; height: 100%; background: var(--mark); }
 .line li.end::before { display: none; }
+.line li.over::before { height: calc(50% + 20px); }
+.line.on li:first-child::before { display: block; top: -10px; height: calc(150% + 10px); }
+.line.on li.end:first-child::before { height: calc(50% + 10px); }
+.line.on li.over:first-child::before { height: calc(100% + 30px); }
 .line li.end { margin-bottom: 18px; }
 .line li::after { content: ''; position: absolute; box-sizing: border-box; left: 0; top: calc(50% - 12px); width: 24px; height: 24px; border-radius: 50%; background: var(--bg); border: 4px solid #fff; }
 .line .row { border-radius: 5px; }
