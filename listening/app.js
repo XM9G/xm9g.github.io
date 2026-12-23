@@ -143,13 +143,13 @@ async function fetchNew() {
 
 const DAY = 86400000;
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday']; // weeks start on Sunday, as in Maloja
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 const fromYmd = s => { const [y, m, d] = s.split('-').map(Number); return new Date(y, (m || 1) - 1, d || 1); };
 const midnight = d => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const plusDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
-const weekday = d => (d.getDay() + 6) % 7;
+const weekday = d => d.getDay();
 const shortDate = d => `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)}`;
 const longDate = d => `${shortDate(d)} ${d.getFullYear()}`;
 const clock = d => d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });

@@ -158,7 +158,7 @@ function run(d){
   S.forEach(s=>{const t=s.track;(t.artists||[]).forEach(a=>artists.push(a));tracks.push((t.artists||[]).join(', ')+' – '+t.title);
     if(t.album&&t.album.albumtitle)albums.push(t.album.albumtitle);origins.push((s.origin||'unknown').replace('client:',''))});
   const hours=Array(24).fill(0),wd=Array(7).fill(0),days=new Map(),months=new Map();
-  S.forEach(s=>{const x=dt(s);hours[x.getHours()]++;wd[(x.getDay()+6)%7]++;
+  S.forEach(s=>{const x=dt(s);hours[x.getHours()]++;wd[x.getDay()]++;
     const dk=x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
     days.set(dk,(days.get(dk)||0)+1);const mk=dk.slice(0,7);months.set(mk,(months.get(mk)||0)+1)});
   const dayKeys=[...days.keys()].sort();
@@ -183,7 +183,7 @@ function run(d){
   const night=hours.slice(0,5).reduce((a,b)=>a+b,0),early=hours.slice(5,9).reduce((a,b)=>a+b,0);
   const pk=hours.indexOf(Math.max(...hours));
   const h12=h=>(h%12||12)+(h<12?'am':'pm');
-  const WD=['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+  const WD=['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
   const mk=[...months.keys()].sort();
   const kf=x=>x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0')+'-'+String(x.getDate()).padStart(2,'0');
   const dks=S.map(s=>kf(dt(s)));
@@ -191,14 +191,16 @@ function run(d){
   const tdays=new Map();tracks.forEach((t,i)=>{if(!tdays.has(t))tdays.set(t,new Set());tdays.get(t).add(dks[i])});
   const comfort=[...tdays].map(([k,v])=>[k,v.size]).sort((a,b)=>b[1]-a[1]);
   const ob=count(tracks.map((t,i)=>t+'|'+dks[i]))[0],oi=ob[0].lastIndexOf('|');
-  const hm=Array.from({length:7},()=>Array(24).fill(0));S.forEach(s=>{const x=dt(s);hm[(x.getDay()+6)%7][x.getHours()]++});
+  const hm=Array.from({length:7},()=>Array(24).fill(0));S.forEach(s=>{const x=dt(s);hm[x.getDay()][x.getHours()]++});
   const hmx=Math.max(...hm.flat());
   const d0=new Date(first.getFullYear(),first.getMonth(),first.getDate());
-  const wk=S.map(s=>{const x=dt(s);return Math.floor(Math.round((new Date(x.getFullYear(),x.getMonth(),x.getDate())-d0)/864e5)/7)});
+  // weeks start on Sunday: w0 is the Sunday on or before the first day
+  const w0=new Date(d0);w0.setDate(w0.getDate()-w0.getDay());const wkD=w=>new Date(w0.getFullYear(),w0.getMonth(),w0.getDate()+w*7);
+  const wk=S.map(s=>{const x=dt(s);return Math.floor(Math.round((new Date(x.getFullYear(),x.getMonth(),x.getDate())-w0)/864e5)/7)});
   const nW=wk[wk.length-1]+1,wArt=Array.from({length:nW},()=>[]),newW=Array(nW).fill(0),seen=new Set();
   S.forEach((s,i)=>{const a=s.track.artists||[];if(a[0])wArt[wk[i]].push(a[0]);a.forEach(n=>{if(!seen.has(n)){seen.add(n);newW[wk[i]]++}})});
-  const wkRows=wArt.map((a,w)=>{const c=count(a)[0];if(!c)return '';const dd=new Date(d0.getTime()+w*6048e5);return `<div class="wk"><span>${dd.toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span><span><b>${esc(c[0])}</b> · ${c[1]} plays</span></div>`}).join('');
-  let cal='';for(let i=0;i<(d0.getDay()+6)%7;i++)cal+='<i style="opacity:0"></i>';
+  const wkRows=wArt.map((a,w)=>{const c=count(a)[0];if(!c)return '';const dd=wkD(w);return `<div class="wk"><span>${dd.toLocaleDateString(undefined,{day:'numeric',month:'short'})}</span><span><b>${esc(c[0])}</b> · ${c[1]} plays</span></div>`}).join('');
+  let cal='';for(let i=0;i<d0.getDay();i++)cal+='<i style="opacity:0"></i>';
   const dm=Math.max(...days.values());
   for(let d=new Date(d0);d<=last;d.setDate(d.getDate()+1)){const k=kf(d),v=days.get(k)||0;cal+=`<i title="${k}: ${v}" style="opacity:${v?.2+.8*v/dm:.06}"></i>`}
   const stop=new Set('the and for with feat from you your not are was but all out one this that have'.split(' '));
@@ -223,7 +225,7 @@ function run(d){
   const noAlb=S.filter(s=>!(s.track.album&&s.track.album.albumtitle)).length;
   const hot=count(S.filter(s=>s.time>S[S.length-1].time-604800).flatMap(s=>(s.track.artists||[]).slice(0,1)))[0];
   let ln=null;S.forEach(s=>{const x=dt(s),m=x.getHours()*60+x.getMinutes();if(x.getHours()<5&&(!ln||m>ln.m))ln={m,s}});
-  const wdTop=WD.map((n,i)=>{const c=count(S.filter(s=>(dt(s).getDay()+6)%7===i).flatMap(s=>(s.track.artists||[]).slice(0,1)))[0];return c?n+': '+c[0]:''}).filter(Boolean);
+  const wdTop=WD.map((n,i)=>{const c=count(S.filter(s=>dt(s).getDay()===i).flatMap(s=>(s.track.artists||[]).slice(0,1)))[0];return c?n+': '+c[0]:''}).filter(Boolean);
   let sd=1;const cw=words.slice(0,50).map(x=>x);for(let i=cw.length-1;i>0;i--){sd=(sd*9301+49297)%233280;const j=Math.floor(sd/233280*(i+1));[cw[i],cw[j]]=[cw[j],cw[i]]}
   const wmax=words.length?words[0][1]:1;
   const tod=[0,0,0,0];S.forEach(s=>{const h=dt(s).getHours();tod[h>=5&&h<12?0:h>=12&&h<17?1:h>=17&&h<22?2:3]++});
@@ -244,7 +246,7 @@ function run(d){
   if(seen.size/S.length>.35)bd.push(['🧭','Explorer','always finding new artists']);
   if(top5/S.length>.5)bd.push(['💙','Loyalist','top 5 artists dominate']);
   if(1-new Set(tracks).size/S.length>.4)bd.push(['🔁','Repeat Offender','you love a replay']);
-  if((wd[5]+wd[6])/S.length>.4)bd.push(['🎉','Weekend Warrior','weekends are for music']);
+  if((wd[0]+wd[6])/S.length>.4)bd.push(['🎉','Weekend Warrior','weekends are for music']);
   if(sBest>=30)bd.push(['🏃','Marathoner','one '+sBest+'-track session']);
   if(collab/S.length>.3)bd.push(['🤝','Collab Lover','features everywhere']);
   if(days.size/span>.85)bd.push(['📆','Consistent','music almost every day']);
@@ -257,7 +259,7 @@ function run(d){
   const aRows=ac.slice(0,15).map(([a,n])=>{const ix=ai.get(a),tt=count(ix.map(i=>S[i].track.title));return `<tr><td>${esc(a)}</td><td>${n}</td><td>${(n/S.length*100).toFixed(1)}%</td><td>${tt.length}</td><td>${new Set(ix.map(i=>dks[i])).size}</td><td>${esc(tt[0][0])} (${tt[0][1]})</td><td>${pkH(ix)}</td><td>${fd(dt(S[ix[0]]))}</td><td>${fd(dt(S[ix[ix.length-1]]))}</td></tr>`}).join('');
   const tRows=tc.slice(0,15).map(([t,n])=>{const ix=ti.get(t),b=S[ix[0]].track.album;return `<tr><td>${esc(t)}</td><td>${n}</td><td>${new Set(ix.map(i=>dks[i])).size}</td><td>${fd(dt(S[ix[0]]))} ${ft(dt(S[ix[0]]))}</td><td>${fd(dt(S[ix[ix.length-1]]))} ${ft(dt(S[ix[ix.length-1]]))}</td><td>${pkH(ix)}</td><td>${esc(b&&b.albumtitle||'—')}</td></tr>`}).join('');
   const alRows=[...al].sort((a,b)=>b[1].length-a[1].length).slice(0,10).map(([k,ix])=>`<tr><td>${esc(k)}</td><td>${esc(((S[ix[0]].track.artists)||[]).join(', '))}</td><td>${ix.length}</td><td>${new Set(ix.map(i=>S[i].track.title)).size}</td><td>${new Set(ix.map(i=>dks[i])).size}</td></tr>`).join('');
-  const dRows=[...dayIdx].reverse().map(([k,ix])=>{const pa=count(ix.map(i=>(S[i].track.artists||[])[0]||'?'))[0];return `<tr><td>${k}</td><td>${WD[(new Date(k+'T12:00:00').getDay()+6)%7]}</td><td>${ix.length}</td><td>${new Set(ix.flatMap(i=>S[i].track.artists||[])).size}</td><td>${esc(pa[0])} (${pa[1]})</td><td>${ft(dt(S[ix[0]]))}–${ft(dt(S[ix[ix.length-1]]))}</td><td>${pkH(ix)}</td></tr>`}).join('');
+  const dRows=[...dayIdx].reverse().map(([k,ix])=>{const pa=count(ix.map(i=>(S[i].track.artists||[])[0]||'?'))[0];return `<tr><td>${k}</td><td>${WD[new Date(k+'T12:00:00').getDay()]}</td><td>${ix.length}</td><td>${new Set(ix.flatMap(i=>S[i].track.artists||[])).size}</td><td>${esc(pa[0])} (${pa[1]})</td><td>${ft(dt(S[ix[0]]))}–${ft(dt(S[ix[ix.length-1]]))}</td><td>${pkH(ix)}</td></tr>`}).join('');
   PIES.length=0;
   const topN=(l,n)=>{const t=l.slice(0,n).map(x=>[x[0],x[1]]),r=l.slice(n).reduce((a,x)=>a+x[1],0);if(r)t.push(['Everything else',r]);return t};
   const pAr=topN(count(S.map(s=>(s.track.artists||[])[0]||'Unknown')),6),pSrc=topN(count(origins),5),pAlbTop=topN(count(albums),6);
@@ -265,7 +267,7 @@ function run(d){
   const bk=(arr,defs)=>defs.map(([l,f])=>[l,arr.filter(f).length]);
   const pRep=bk(tcn,[['Played once',c=>c===1],['Twice',c=>c===2],['3–5 times',c=>c>=3&&c<=5],['6–10 times',c=>c>=6&&c<=10],['11+ times',c=>c>10]]);
   const pLoy=bk(acn,[['1 play',c=>c===1],['2–5 plays',c=>c>=2&&c<=5],['6–20 plays',c=>c>=6&&c<=20],['21+ plays',c=>c>20]]);
-  const pWk=[['Weekdays',wd.slice(0,5).reduce((a,b)=>a+b,0)],['Weekends',wd[5]+wd[6]]];
+  const pWk=[['Weekdays',wd.slice(1,6).reduce((a,b)=>a+b,0)],['Weekends',wd[0]+wd[6]]];
   const pNew=[['First-time plays',uq],['Repeat plays',S.length-uq]],pSolo=[['Solo tracks',S.length-collab],['Collabs / features',collab]],pAlb=[['Has album info',S.length-noAlb],['No album info',noAlb]];
   const clk=(()=>{const cx=190,r0=56,mx=Math.max(...hours,1),rad=d=>d*Math.PI/180,P=(r,a)=>[(cx+r*Math.sin(a)).toFixed(1),(cx-r*Math.cos(a)).toFixed(1)];
    let s=`<svg viewBox="0 0 380 380" style="flex:1 1 260px;max-width:340px;min-width:240px"><circle cx="190" cy="190" r="156" style="fill:rgba(255,255,255,.22);stroke:var(--bd);stroke-width:2"/>`;
@@ -325,7 +327,7 @@ function run(d){
     ${advD.length>1?`<p class="fact">🧭 Most adventurous: <b>${advD[0][0]}</b>, ${Math.round(advD[0][1]*advD[0][2])} different artists in ${advD[0][2]} plays.</p><p class="fact">🔁 Most repetitive: <b>${advD[advD.length-1][0]}</b>, only ${Math.round(advD[advD.length-1][1]*advD[advD.length-1][2])} artists in ${advD[advD.length-1][2]} plays.</p><p class="sub" style="font-size:12px">Days with 10+ plays only.</p>`:'<p class="sub">Not enough busy days yet.</p>'}</div></div>`;
   const tile=(v,l)=>`<div class="card"><div class="big">${v}</div><div class="lbl">${l}</div></div>`;
   $('#out').innerHTML=`
-  <div class="grid">${tile(S.length.toLocaleString(),'scrobbles')}${tile(new Set(artists).size.toLocaleString(),'artists')}${tile(new Set(tracks).size.toLocaleString(),'unique tracks')}${tile(new Set(albums).size.toLocaleString(),'albums')}${tile((S.length/span).toFixed(1),'per day avg')}${tile(best+' days','longest streak')}${tile('~'+Math.round(hrs).toLocaleString()+' h','est. listening time')}${tile(sess.toLocaleString(),'sessions')}${tile((S.length/sess).toFixed(1),'tracks / session')}${tile((wd[5]+wd[6])/S.length*100>=28.6?'Weekends':'Weekdays','favourite part of week')}</div>
+  <div class="grid">${tile(S.length.toLocaleString(),'scrobbles')}${tile(new Set(artists).size.toLocaleString(),'artists')}${tile(new Set(tracks).size.toLocaleString(),'unique tracks')}${tile(new Set(albums).size.toLocaleString(),'albums')}${tile((S.length/span).toFixed(1),'per day avg')}${tile(best+' days','longest streak')}${tile('~'+Math.round(hrs).toLocaleString()+' h','est. listening time')}${tile(sess.toLocaleString(),'sessions')}${tile((S.length/sess).toFixed(1),'tracks / session')}${tile((wd[0]+wd[6])/S.length*100>=28.6?'Weekends':'Weekdays','favourite part of week')}</div>
   <div class="card"><h2>✨ Fun facts</h2>
    <p class="fact">📅 Covers <b>${fmt(first)}</b> to <b>${fmt(last)}</b> (${span} days).</p>
    <p class="fact">🔥 Busiest day: <b>${busiest[0]}</b> with <b>${busiest[1]}</b> scrobbles.</p>
@@ -383,7 +385,7 @@ function run(d){
     <p class="fact">🎨 Variety score: <b>${varied.toFixed(0)}/100</b>, as spread out as <b>${eff.toFixed(0)}</b> equally loved artists.</p>
     <p class="fact">🏃 Longest artist streak: <b>${esc(bestStk[0])}</b>, ${bestStk[1]} days in a row.</p>
     <p class="fact">💥 Biggest artist day: <b>${esc(ad[0].slice(0,adi))}</b>, ${ad[1]} plays on ${esc(ad[0].slice(adi+1))}.</p>
-    <p class="fact">🚀 Best week: <b>${wc[bw]}</b> plays, week of ${new Date(d0.getTime()+bw*6048e5).toLocaleDateString(undefined,{day:'numeric',month:'short'})}.</p>
+    <p class="fact">🚀 Best week: <b>${wc[bw]}</b> plays, week of ${wkD(bw).toLocaleDateString(undefined,{day:'numeric',month:'short'})}.</p>
     <p class="fact">📊 Average on days you listened: <b>${(S.length/days.size).toFixed(1)}</b> plays.</p></div>
    <div class="card" style="grid-column:1/-1"><h2>🔎 Look anything up</h2><input id="q" placeholder="Type an artist or track…"><div id="qo"><span class="sub">Try your favourite artist.</span></div></div></div>
   <div class="two" style="margin-top:10px">
