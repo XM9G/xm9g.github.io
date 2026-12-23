@@ -145,6 +145,9 @@ async function fetchNew() {
 
 let LENGTHS = {};
 const gotLengths = fetch('lengths.json').then(r => r.ok ? r.json() : {}).then(l => { LENGTHS = l; }).catch(() => { });
+// Deezer's covers for songs Maloja has no album for, from the same job
+let COVERS = {};
+const gotCovers = fetch('covers.json').then(r => r.ok ? r.json() : {}).then(c => { COVERS = c; }).catch(() => { });
 const songLength = t => t.length || LENGTHS[t.key] || 0;
 const lengthOf = i => songLength(DB.tracks[DB.refs[i]]);
 const minSec = sec => `${Math.floor(sec / 60)}:${pad(sec % 60)}`;
@@ -401,7 +404,7 @@ function sleeve(seed) {
 const missing = new Set(); // covers that weren't there when last asked for
 
 function art(type, key, cls = '') {
-    let url, name, seed = key;
+    let url, name, seed = key, spare = '';
     if (type === 'artist') { url = imageUrl('artist', DB.ids.artist[key]); name = key; }
     else if (type === 'album') { url = imageUrl('album', DB.ids.album[key]); name = key.split(SEP)[0]; }
     else {
@@ -409,10 +412,13 @@ function art(type, key, cls = '') {
         name = t.album ? t.album.title : t.title;
         if (t.album) seed = t.album.key;
         url = t.album ? imageUrl('album', DB.ids.album[t.album.key]) : imageUrl('track', DB.ids.track[key]);
+        if (!t.album && COVERS[key]) spare = `https://cdn-images.dzcdn.net/images/cover/${COVERS[key]}/${cls ? '500x500' : '250x250'}-000000-80-0-0.jpg`;
     }
+    // go straight to the spare if Maloja's turned out to be missing
+    if (spare && !missing.has(spare) && (!url || missing.has(url))) { url = spare; spare = ''; }
     const cert = certOf(type, key);
     const bare = !url || missing.has(url);
-    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}${bare ? ' drawn' : ''}" data-seed="${esc(seed)}"${bare ? ` style="background-image:${esc(sleeve(seed))}"` : ''} aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}${bare ? ' drawn' : ''}" data-seed="${esc(seed)}"${bare ? ` style="background-image:${esc(sleeve(seed))}"` : ''} aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" ${spare ? `data-spare="${spare}" ` : ''}data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
 }
 
 // Maloja's /image address only hands out covers it has already looked up, and answers with an
@@ -424,28 +430,41 @@ function findCover(name) {
     asked.add(name);
     asking = asking.then(() => get('search?max=1&query=' + encodeURIComponent(name))).catch(() => { });
 }
-document.addEventListener('error', e => {
-    const img = e.target;
-    if (img.tagName !== 'IMG' || !img.closest('.art')) return;
-    const tries = Number(img.dataset.tries || 0) + 1;
-    img.hidden = true;
-    const box = img.closest('.art');
+// Once it has looked and found nothing, it sends its own music note instead, as if that were a cover.
+const note = new Image();
+const gotNote = new Promise(ok => { note.onload = () => ok(true); note.onerror = () => ok(false); });
+note.src = `${SERVER}/static/svg/placeholder_track.svg`;
+const isNote = async img => img.src.startsWith(SERVER) && await gotNote && img.naturalWidth === note.naturalWidth && img.naturalHeight === note.naturalHeight;
+
+function noCover(img, again) {
+    const box = img.closest('.art'), tries = Number(img.dataset.tries || 0) + 1;
     missing.add(img.src.split('#')[0]);
+    img.hidden = true;
     box.classList.add('drawn');
     box.style.backgroundImage = sleeve(box.dataset.seed);
-    if (tries > 3 || !navigator.onLine) return img.remove();
+    if (again && img.src.startsWith(SERVER)) findCover(img.dataset.find);
+    if (img.dataset.spare) {
+        img.src = img.dataset.spare;
+        delete img.dataset.spare;
+        img.hidden = false;
+        return;
+    }
+    if (!again || tries > 3 || !navigator.onLine || !img.src.startsWith(SERVER)) return img.remove();
     img.dataset.tries = tries;
-    findCover(img.dataset.find);
     setTimeout(() => {
         if (!img.isConnected) return;
         img.loading = 'eager';
         img.hidden = false;
         img.src = img.src.split('#')[0] + '#' + tries;
     }, 3000 * tries);
+}
+document.addEventListener('error', e => {
+    if (e.target.tagName === 'IMG' && e.target.closest('.art')) noCover(e.target, true);
 }, true);
-document.addEventListener('load', e => {
+document.addEventListener('load', async e => {
     const img = e.target;
     if (img.tagName !== 'IMG' || !img.closest('.art')) return;
+    if (await isNote(img)) return img.isConnected && noCover(img, false);
     img.classList.add('ok');
     missing.delete(img.src.split('#')[0]);
 }, true);
@@ -1066,7 +1085,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
 (async () => {
     const kept = await load();
     // worth a moment's wait, but not a slow connection's
-    await Promise.race([gotLengths, new Promise(ok => setTimeout(ok, 400))]);
+    await Promise.race([Promise.all([gotLengths, gotCovers]), new Promise(ok => setTimeout(ok, 400))]);
     if (kept && kept.times.length) {
         DB = kept;
         trackIndex = new Map(DB.tracks.map((t, i) => [t.key, i]));
