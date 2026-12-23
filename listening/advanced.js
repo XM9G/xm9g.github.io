@@ -194,7 +194,7 @@ function advanced(p) {
     const sits = sessions(r, 30), sit = sits.reduce((a, b) => b.n > a.n ? b : a);
     const collabs = idx.filter(i => T(i).artists.length > 1).length;
     const night = hours.slice(0, 5).reduce((a, b) => a + b), early = hours.slice(5, 9).reduce((a, b) => a + b);
-    const weekend = week[5] + week[6];
+    const weekend = week[0] + week[6];
     const seconds = idx.reduce((a, i) => a + (T(i).length || GUESS), 0);
     const once = list => list.filter(e => e.n === 1).length;
     const sumTop = (list, k) => list.slice(0, k).reduce((a, e) => a + e.n, 0);
@@ -277,9 +277,9 @@ function advanced(p) {
     artistDays.forEach((s, a) => { let run = 0, prev = -9; s.forEach(d => { run = d === prev + 1 ? run + 1 : 1; prev = d; if (run > faithful[1]) faithful = [a, run]; }); });
     const bigDay = [...artistDay].reduce((a, b) => b[1] > a[1] ? b : a);
 
-    const monday = plusDays(start, -weekday(start)), weeks = [];
-    for (let d = monday; d < end; d = plusDays(d, 7)) weeks.push({ d, n: 0, fresh: 0, who: [] });
-    const weekOf = d => weeks[Math.round((midnight(d) - monday) / DAY / 7 - .45)] || weeks[weeks.length - 1];
+    const sunday = plusDays(start, -weekday(start)), weeks = [];
+    for (let d = sunday; d < end; d = plusDays(d, 7)) weeks.push({ d, n: 0, fresh: 0, who: [] });
+    const weekOf = d => weeks[Math.round((midnight(d) - sunday) / DAY / 7 - .45)] || weeks[weeks.length - 1];
     idx.forEach(i => { const w = weekOf(dates[at(i)]); w.n++; w.who.push(main1(i)); });
     let newcomers = 0;
     firstPlays().forEach(i => { if (i >= r[0] && i < r[1]) { newcomers++; weekOf(playDate(i)).fresh++; } });
