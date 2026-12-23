@@ -733,20 +733,68 @@ function render(keepScroll) {
 const scrolls = new Map(); // so going back lands where you were
 let lastHash = location.hash, popping = false;
 if ('scrollRestoration' in history) history.scrollRestoration = 'manual';
-addEventListener('popstate', () => { popping = true; });
-let clicked = false;
-document.addEventListener('click', e => { if (e.target.closest('a[href^="#"]')) clicked = true; });
+let swiped = false; // the browser already animated a back swipe
+addEventListener('popstate', e => { popping = true; swiped = !!e.hasUAVisualTransition; });
+let clicked = null;
+document.addEventListener('click', e => { const a = e.target.closest('a[href^="#"]'); if (a) clicked = a; });
 addEventListener('scroll', () => { if (location.hash === lastHash) scrolls.set(lastHash, scrollY); }, { passive: true });
 const viewOf = h => h.slice(2).split('?')[0].split('/')[0] || 'overview';
+
+/* ---------- moving between views ----------
+   Artwork grows from the list into the page it opens and shrinks back again;
+   tabs slide the way they are laid out. Browsers without view transitions just switch. */
+
+const TABS = ['overview', 'charts', 'plays', 'habits', 'advanced'];
+const calm = matchMedia('(prefers-reduced-motion: reduce)');
+const onScreen = el => { const b = el.getBoundingClientRect(); return b.width && b.bottom > 0 && b.top < innerHeight; };
+const artLinkTo = hash => [...main.querySelectorAll('a[href^="#"]')].filter(a => a.getAttribute('href') === hash).map(a => $('.art', a)).find(a => a && onScreen(a));
+
+function direction(from, to, back) {
+    const a = TABS.indexOf(from), b = TABS.indexOf(to);
+    if (a >= 0 && b >= 0) return a === b ? 'same' : b > a ? 'forward' : 'back';
+    return back ? 'back' : 'forward';
+}
+
+// a moment for the big cover to be ready, so it doesn't pop in halfway
+const coverReady = () => {
+    const img = $('.hero .art img');
+    if (!img) return;
+    img.loading = 'eager';
+    return Promise.race([img.decode().catch(() => { }), new Promise(ok => setTimeout(ok, 250))]);
+};
+
+function move(update, { from, to, back, tapped }) {
+    if (!document.startViewTransition || calm.matches || swiped || document.hidden) return update();
+    const cover = tapped && $('.art', tapped), hero = $('.hero .art');
+    if (cover && onScreen(cover)) {
+        if (hero) hero.style.viewTransitionName = 'none'; // only one element may be the cover
+        cover.style.viewTransitionName = 'cover';
+    }
+    document.documentElement.dataset.move = direction(viewOf(from), viewOf(to), back);
+    let small;
+    const t = document.startViewTransition(() => {
+        update();
+        small = back && hero && !$('.hero') && artLinkTo(from);
+        if (small) small.style.viewTransitionName = 'cover';
+        return coverReady();
+    });
+    t.ready.catch(() => { }); // skipped, because another tap came first
+    t.finished.finally(() => { if (small) small.style.viewTransitionName = ''; });
+}
+
 addEventListener('hashchange', () => {
-    const back = popping && !clicked;
-    const same = viewOf(lastHash) === viewOf(location.hash) && ['overview', 'charts', 'habits', 'advanced'].includes(viewOf(lastHash));
-    const y = scrollY;
-    lastHash = location.hash;
-    render();
-    // changing the period keeps your place, opening something new starts at the top
-    scrollTo(0, back ? scrolls.get(lastHash) || 0 : same ? y : 0);
-    popping = clicked = false;
+    const back = popping && !clicked, from = lastHash, to = location.hash;
+    const same = viewOf(from) === viewOf(to) && ['overview', 'charts', 'habits', 'advanced'].includes(viewOf(from));
+    const y = scrollY, saved = scrolls.get(to) || 0;
+    move(() => {
+        lastHash = to;
+        if (location.hash !== to) return; // a newer tap is about to take over
+        render();
+        // changing the period keeps your place, opening something new starts at the top
+        scrollTo(0, back ? saved : same ? y : 0);
+    }, { from, to, back, tapped: clicked });
+    popping = swiped = false;
+    clicked = null;
 });
 
 main.addEventListener('input', e => {

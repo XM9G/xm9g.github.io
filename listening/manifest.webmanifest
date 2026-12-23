@@ -9,9 +9,9 @@
   "background_color": "#000000",
   "theme_color": "#0f0f0f",
   "icons": [
-    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
-    { "src": "icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+    { "src": "icons/note-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icons/note-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "icons/note-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ],
   "shortcuts": [
     { "name": "Charts", "url": "/listening/#/charts" },
