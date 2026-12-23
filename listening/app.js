@@ -33,17 +33,19 @@ async function kv(mode, fn) {
         });
     } finally { db.close(); }
 }
-const save = () => kv('readwrite', s => s.put({ tracks: DB.tracks, times: DB.times, refs: DB.refs, ids: DB.ids, full: DB.full, checked: DB.checked }, 'plays')).catch(() => { });
+const save = () => kv('readwrite', s => s.put({ tracks: DB.tracks, times: DB.times, refs: DB.refs, from: DB.from, ids: DB.ids, full: DB.full, checked: DB.checked }, 'plays')).catch(() => { });
 const load = () => kv('readonly', s => s.get('plays')).catch(() => null);
 
 /* ---------- data ----------
-   times[i] is when play i happened (oldest first), refs[i] points into tracks. */
+   times[i] is when play i happened (oldest first), refs[i] points into tracks,
+   from[i] is the player that sent it. */
 
-const emptyDB = () => ({ tracks: [], times: [], refs: [], ids: { artist: {}, album: {}, track: {}, parent: {} }, full: 0, checked: 0 });
+const emptyDB = () => ({ tracks: [], times: [], refs: [], from: [], ids: { artist: {}, album: {}, track: {}, parent: {} }, full: 0, checked: 0 });
 let DB = emptyDB();
 let trackIndex = new Map();
 
 const SEP = '\u001f';
+const player = s => (s.origin || '').replace(/^client:/, '');
 const trackKey = t => [t.title, ...[...t.artists].sort()].join(SEP);
 const albumKey = a => [a.albumtitle, ...[...(a.artists || [])].sort()].join(SEP);
 
@@ -99,12 +101,13 @@ async function fetchAll(onProgress) {
     const total = (await get('numscrobbles')).amount;
     for (let page = 0; ; page++) {
         const { list } = await get(`scrobbles?perpage=${PAGE_SIZE}&page=${page}`);
-        for (const s of list) seen.set(s.time, addTrack(db, index, s.track));
+        for (const s of list) seen.set(s.time, [addTrack(db, index, s.track), player(s)]);
         onProgress(seen.size, total);
         if (list.length < PAGE_SIZE) break;
     }
     db.times = [...seen.keys()].sort((a, b) => a - b);
-    db.refs = db.times.map(t => seen.get(t));
+    db.refs = db.times.map(t => seen.get(t)[0]);
+    db.from = db.times.map(t => seen.get(t)[1]);
     db.ids = DB.ids;
     await fetchIds(db);
     db.full = db.checked = Date.now();
@@ -123,10 +126,11 @@ async function fetchNew() {
     }
     DB.checked = Date.now();
     if (!fresh.length) return false;
-    const got = new Map(fresh.map(s => [s.time, s.track]));
+    const got = new Map(fresh.map(s => [s.time, s]));
     for (const time of [...got.keys()].sort((a, b) => a - b)) {
         DB.times.push(time);
-        DB.refs.push(addTrack(DB, trackIndex, got.get(time)));
+        DB.refs.push(addTrack(DB, trackIndex, got.get(time).track));
+        DB.from.push(player(got.get(time)));
     }
     const unknown = fresh.some(({ track: t }) => t.album
         ? DB.ids.album[albumKey(t.album)] === undefined
@@ -166,7 +170,7 @@ function duration(sec) {
     return h >= 10 ? `${num(Math.round(sec / 3600))} hr` : h ? `${h} hr ${m} min` : `${m} min`;
 }
 
-function period(type, anchor) {
+function period(type, anchor = new Date()) {
     let from, to, label, prevName;
     const y = anchor.getFullYear(), m = anchor.getMonth();
     if (type === 'week') {
@@ -355,7 +359,7 @@ function readColumn(fig, i) {
     fig.classList.toggle('reading', !!c);
     if (c) $(`[data-i="${i}"]`, fig).classList.add('on');
     $('figcaption', fig).innerHTML = c
-        ? `<b>${plays(c.n)}</b> ${esc(c.full)}${c.href && c.n ? ` <a href="${c.href}">${c.go}</a>` : ''}`
+        ? `<b>${c.say || plays(c.n)}</b> ${esc(c.full)}${c.href && c.n ? ` <a href="${c.href}">${c.go}</a>` : ''}`
         : summary;
 }
 main.addEventListener('pointerover', e => {
@@ -370,7 +374,7 @@ main.addEventListener('click', e => {
 });
 main.addEventListener('pointerover', e => { const c = e.target.closest('[data-say]'); if (c) say(c); });
 main.addEventListener('keydown', e => {
-    const fig = e.target.closest('.chart');
+    const fig = e.target.closest('[data-chart]');
     if (!fig || e.target !== fig) return;
     const last = charts[fig.dataset.chart].cols.length - 1;
     const at = fig.dataset.at;
@@ -565,6 +569,31 @@ function streaks([a, b]) {
     return { days, best, bestEnd };
 }
 
+const level = (v, max) => v ? Math.max(1, Math.ceil(v / max * 5)) : 0;
+
+// grid: seven days of 24 hours
+function heatmap(grid, label = 'Plays by weekday and hour') {
+    const peak = Math.max(...grid.flat());
+    return `<div class="heat" role="img" aria-label="${label}">${grid.map((hrs, w) => `<b style="grid-area:${w + 1}/1">${DAYS[w].slice(0, 3)}</b>${hrs.map((v, h) => `<i class="l${level(v, peak)}" data-say="${plays(v)} on ${DAYS[w]}s between ${hourName(h)} and ${hourName((h + 1) % 24)}"></i>`).join('')}`).join('')}
+        ${[0, 6, 12, 18].map(h => `<em style="grid-area:8/${h + 2}/9/span 4">${hourName(h)}</em>`).join('')}</div>`;
+}
+
+function calendar(p) {
+    // calendar for the year this period ends in
+    const calYear = new Date(Math.min(p.to - 1, Date.now())).getFullYear();
+    const y = streaks(range(new Date(calYear, 0, 1), new Date(calYear + 1, 0, 1)));
+    const yMax = Math.max(...y.days.values());
+    let cells = '', months = '';
+    const first = weekday(new Date(calYear, 0, 1));
+    for (let c = new Date(calYear, 0, 1), i = 0; c.getFullYear() === calYear; c = plusDays(c, 1), i++) {
+        const v = y.days.get(ymd(c)) || 0, wk = Math.floor((i + first) / 7) + 1;
+        cells += `<i class="l${level(v, yMax)}" style="grid-area:${weekday(c) + 2}/${wk}" data-say="${plays(v)} on ${longDate(c)}"></i>`;
+        if (c.getDate() === 1) months += `<span style="grid-area:1/${wk}/2/span 4">${MONTHS[c.getMonth()].slice(0, 3)}</span>`;
+    }
+    return `<section data-readout><h2>${calYear}, day by day</h2><p class="readout" aria-live="polite">Stronger colour means more plays. The most in one day was ${num(yMax)}.</p>
+        <div class="scroll"><div class="cal">${months}${cells}</div></div></section>`;
+}
+
 function habits() {
     const p = current(), r = range(p.from, p.to), n = r[1] - r[0];
     if (!n) return periodBar(p, 'habits') + '<p class="quiet">Nothing played in this stretch.</p>';
@@ -580,10 +609,8 @@ function habits() {
         if (i > r[0] && DB.times[i] - DB.times[i - 1] > GAP) from = i;
         if (i - from + 1 > sit.n) { sit.n = i - from + 1; sit.from = from; sit.to = i; }
     }
-    const peak = Math.max(...grid.flat());
     const byDay = grid.map(h => h.reduce((a, b) => a + b)), byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((a, g) => a + g[h], 0));
     const topDay = byDay.indexOf(Math.max(...byDay)), topHour = byHour.indexOf(Math.max(...byHour));
-    const level = (v, max) => v ? Math.max(1, Math.ceil(v / max * 5)) : 0;
     const intro = `${DAYS[topDay]} is the busiest day, and ${hourName(topHour)} the busiest hour.`;
 
     const st = streaks(r), busiest = [...st.days].reduce((a, b) => b[1] > a[1] ? b : a);
@@ -602,26 +629,13 @@ function habits() {
     const fresh = [...firstPlays()].filter(([, i]) => i >= r[0] && i < r[1]).map(([key]) => ({ key, n: now.artist.get(key) || 0 }))
         .sort((a, b) => b.n - a.n).slice(0, 6).map((e, i) => ({ ...e, rank: i + 1 }));
 
-    // calendar for the year this period ends in
-    const calYear = new Date(Math.min(p.to - 1, Date.now())).getFullYear();
-    const y = streaks(range(new Date(calYear, 0, 1), new Date(calYear + 1, 0, 1)));
-    const yMax = Math.max(...y.days.values());
-    let cells = '', months = '';
-    const first = weekday(new Date(calYear, 0, 1));
-    for (let c = new Date(calYear, 0, 1), i = 0; c.getFullYear() === calYear; c = plusDays(c, 1), i++) {
-        const v = y.days.get(ymd(c)) || 0, wk = Math.floor((i + first) / 7) + 1;
-        cells += `<i class="l${level(v, yMax)}" style="grid-area:${weekday(c) + 2}/${wk}" data-say="${plays(v)} on ${longDate(c)}"></i>`;
-        if (c.getDate() === 1) months += `<span style="grid-area:1/${wk}/2/span 4">${MONTHS[c.getMonth()].slice(0, 3)}</span>`;
-    }
-
     const total = DB.times.length, gap = [100, 500, 1000, 2500, 5000, 10000, 25000, 50000].find(g => total / g <= 8) || 100000;
     const marks = [0];
     for (let m = gap; m <= total; m += gap) marks.push(m - 1);
 
     return `${periodBar(p, 'habits')}
     <section data-readout><h2>Time of day</h2><p class="readout" aria-live="polite">${intro}</p>
-        <div class="heat" role="img" aria-label="${intro}">${grid.map((hrs, w) => `<b style="grid-area:${w + 1}/1">${DAYS[w].slice(0, 3)}</b>${hrs.map((v, h) => `<i class="l${level(v, peak)}" data-say="${plays(v)} on ${DAYS[w]}s between ${hourName(h)} and ${hourName((h + 1) % 24)}"></i>`).join('')}`).join('')}
-        ${[0, 6, 12, 18].map(h => `<em style="grid-area:8/${h + 2}/9/span 4">${hourName(h)}</em>`).join('')}</div></section>
+        ${heatmap(grid, intro)}</section>
     <section><h2>Records</h2><dl class="facts">
         ${fact('Days with music', `${num(st.days.size)} of ${num(possible)}`)}
         ${fact('Longest streak', `${st.best} ${st.best === 1 ? 'day' : 'days'}`, `up to ${longDate(st.bestEnd)}`)}
@@ -631,8 +645,7 @@ function habits() {
         ${repeat.n > 1 ? fact('Most repeats in a row', `${repeat.n} times`, `<a href="${link('track', rt.key)}">${esc(rt.title)}</a>`) : ''}
         ${artists.length > 10 ? fact('Top 10 artists', `${share}%`, 'of everything played') : ''}
     </dl></section>
-    <section data-readout><h2>${calYear}, day by day</h2><p class="readout" aria-live="polite">Stronger colour means more plays. The most in one day was ${num(yMax)}.</p>
-        <div class="scroll"><div class="cal">${months}${cells}</div></div></section>
+    ${calendar(p)}
     <div class="two">
     <section><h2>New artists</h2>${fresh.length ? rows('artist', fresh) : '<p class="quiet">Nobody new this time.</p>'}</section>
     <section><h2>Milestones</h2><ol class="rows">${marks.reverse().slice(0, 7).map(i => {
@@ -707,11 +720,13 @@ function render(keepScroll) {
         html = chartsView();
     } else if (view === 'plays') html = playsView(q);
     else if (view === 'habits') html = habits();
+    // starts on all time, whatever the other tabs are showing
+    else if (view === 'advanced') html = advanced(q.get('p') ? current() : period('all'));
     else if (['artist', 'album', 'track'].includes(view)) { html = detail(view, arg); tab = 'charts'; }
     else { html = overview(); tab = 'overview'; }
     main.innerHTML = html;
     document.querySelectorAll('.tabs a').forEach(a => a.dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
-    const cal = $('.scroll', main);
+    const cal = ($('.cal', main) || {}).parentElement;
     if (cal) cal.scrollLeft = cal.scrollWidth * (new Date().getMonth() / 12) - cal.clientWidth / 2;
 }
 
@@ -725,7 +740,7 @@ addEventListener('scroll', () => { if (location.hash === lastHash) scrolls.set(l
 const viewOf = h => h.slice(2).split('?')[0].split('/')[0] || 'overview';
 addEventListener('hashchange', () => {
     const back = popping && !clicked;
-    const same = viewOf(lastHash) === viewOf(location.hash) && ['overview', 'charts', 'habits'].includes(viewOf(lastHash));
+    const same = viewOf(lastHash) === viewOf(location.hash) && ['overview', 'charts', 'habits', 'advanced'].includes(viewOf(lastHash));
     const y = scrollY;
     lastHash = location.hash;
     render();
@@ -745,6 +760,8 @@ main.addEventListener('click', e => {
     if (e.target.id === 'retry') sync(true);
 });
 
+advancedEvents(main);
+
 /* ---------- keeping up to date ---------- */
 
 const status = $('#sync');
@@ -759,7 +776,8 @@ async function sync(full) {
     const first = !DB.times.length;
     try {
         let changed = true;
-        if (first || full || Date.now() - DB.full > FULL_RELOAD_MS) {
+        // plays saved by an older version of this page don't say where they came from
+        if (first || full || !DB.from || Date.now() - DB.full > FULL_RELOAD_MS) {
             if (first) main.innerHTML = '<div class="loading"><p>Getting every play from Maloja. This only happens the first time.</p><progress></progress></div>';
             await fetchAll((n, total) => {
                 const bar = $('progress', main);
