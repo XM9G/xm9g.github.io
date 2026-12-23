@@ -313,7 +313,8 @@ function art(type, key, cls = '') {
         name = t.album ? t.album.title : t.title;
         url = t.album ? imageUrl('album', DB.ids.album[t.album.key]) : imageUrl('track', DB.ids.track[key]);
     }
-    return `<span class="art ${cls}" aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
+    const cert = certOf(type, key);
+    return `<span class="art ${cls}${cert ? ` shiny ${cert}` : ''}" aria-hidden="true"><b>${esc(initials(name))}</b>${url ? `<img src="${url}" data-find="${esc(name)}" alt="" loading="lazy" decoding="async">` : ''}</span>`;
 }
 
 // Maloja's /image address only hands out covers it has already looked up, and answers with an
