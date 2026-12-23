@@ -220,7 +220,12 @@ h2 {
 .bar { display: block; margin-top: 5px; background: #505050; }
 .bar i { display: block; height: 5px; background: var(--mark); }
 .n { font-variant-numeric: tabular-nums; }
+.row .n { flex: none; text-align: right; }
+.row .n small { display: block; font-size: .78rem; color: var(--soft); }
 .row time { font-size: .82rem; color: var(--soft); flex: none; }
+.at { flex: none; text-align: right; }
+.at > * { display: block; }
+.at small { font-size: .78rem; color: var(--soft); margin-top: 2px; }
 
 .controls { display: grid; gap: 10px; margin: 14px 0; }
 input { font: inherit; color: var(--ink); background: #2e2e2e; border: 1px solid #6e6e6e; border-radius: 3px; padding: 8px 10px; min-height: 42px; }
@@ -392,7 +397,7 @@ progress { width: 100%; margin-top: 14px; accent-color: var(--mark); }
     .cards a { font-size: .88rem; }
     .two { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-items: start; }
     .two section:only-child { grid-column: 1 / -1; }
-    .controls { grid-template-columns: auto 280px; justify-content: center; }
+    .controls { grid-template-columns: auto 280px auto; justify-content: center; }
     .hero { gap: 24px; }
     .clock-row { grid-template-columns: 330px 1fr; align-items: center; gap: 32px; }
     .donut { width: 140px; }
