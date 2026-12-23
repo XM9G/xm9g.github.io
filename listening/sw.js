@@ -1,6 +1,6 @@
 // Keeps the page itself working offline. Play data lives in IndexedDB (see app.js)
 // and artwork is left to the browser's own cache.
-const CACHE = 'listening-v1';
+const CACHE = 'listening-v2';
 const SHELL = ['./', 'style.css', 'app.js', 'manifest.webmanifest', 'icons/icon-192.png'];
 const FONTS = ['https://fonts.googleapis.com', 'https://fonts.gstatic.com'];
 
