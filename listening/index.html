@@ -44,12 +44,18 @@
                 <a href="#/habits" data-tab="habits"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l4 2"/></svg>Habits</a>
                 <a href="#/advanced" data-tab="advanced"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h11M19 18h1"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="17" cy="18" r="2"/></svg>Advanced</a>
             </nav>
+            <button type="button" class="glass" id="search" aria-label="Search" title="Search"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></svg></button>
         </div>
     </header>
 
     <main class="wrap" id="main" tabindex="-1">
         <noscript>This page needs JavaScript. The plain version is at <a href="https://maljoa.xm9g.net/">maljoa.xm9g.net</a>.</noscript>
     </main>
+
+    <dialog id="finder" aria-label="Search">
+        <form><input type="search" id="query" placeholder="Artist, album or track" aria-label="Search everything" autocomplete="off" enterkeyhint="go" autofocus><button type="button" class="link" id="shut">Close</button></form>
+        <div id="results"></div>
+    </dialog>
 
     <footer class="wrap foot">
         <p id="sync" role="status"></p>
