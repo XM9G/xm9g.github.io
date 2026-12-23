@@ -491,7 +491,7 @@ function* span(a, b) { for (let i = a; i < b; i++) yield i; }
 
 /* ---------- views ---------- */
 
-const state = { p: 'month', d: null, kind: 'artist', shown: 50, find: '' };
+const state = { p: 'all', d: null, kind: 'artist', shown: 50, find: '' };
 const current = () => period(state.p, state.d ? fromYmd(state.d) : midnight(new Date()));
 const TYPES = [['week', 'Week'], ['month', 'Month'], ['year', 'Year'], ['all', 'All time']];
 
@@ -545,7 +545,7 @@ function overview() {
     <section><h2>Plays over time</h2>
         <p class="total"><strong>${num(now.plays)}</strong> plays ${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
         ${columns(cols, summary)}
-        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${fig(discovered, 'New artists', discoveredBefore)}</dl>
+        <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(Math.round(now.plays / Math.round((p.to - p.from) / 864e5)), 'Plays a day') : fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
     </section>
     <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6))}</section>
