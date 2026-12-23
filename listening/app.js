@@ -668,7 +668,10 @@ function chartsView() {
 /* Plays, drawn like a line diagram: every track is a stop, and a break in the line is a break in listening. */
 const GAP = 30 * 60;
 let playsEnd = 0;
-function playList(end, count) {
+// does the listening that reached play i carry on from the one before it?
+const carriesOn = i => i > 0 && i < DB.times.length && DB.times[i] - DB.times[i - 1] <= GAP;
+// more: there are already newer plays on the page above these
+function playList(end, count, more = false) {
     const start = Math.max(0, end - count);
     let html = '', day = '';
     for (let i = end - 1; i >= start; i--) {
@@ -678,11 +681,12 @@ function playList(end, count) {
             const [a, b] = range(midnight(d), plusDays(midnight(d), 1));
             // a day that carries on from the previous batch already has its heading
             const carried = i === end - 1 && b > end;
-            html += `${carried ? '' : `<h2 class="day">${DAYS[weekday(d)]} ${longDate(d)} <span>${plays(b - a)}</span></h2>`}<ol class="line">`;
+            html += `${carried ? '' : `<h2 class="day">${DAYS[weekday(d)]} ${longDate(d)} <span>${plays(b - a)}</span></h2>`}<ol class="line${!carried && (more || i < end - 1) && carriesOn(i + 1) ? ' on' : ''}">`;
             day = k;
         }
-        const older = i > 0 && DB.times[i] - DB.times[i - 1] <= GAP && ymd(playDate(i - 1)) === k;
-        html += `<li class="${older ? '' : 'end'}"><a class="row" href="${link('track', t.key)}">${art('track', t.key)}
+        // the line runs on behind the heading when a session goes past midnight
+        const stop = !carriesOn(i) ? 'end' : ymd(playDate(i - 1)) === k ? '' : 'over';
+        html += `<li class="${stop}"><a class="row" href="${link('track', t.key)}">${art('track', t.key)}
             <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span>${source(i)}</span><time>${clock(d)}</time></a></li>`;
     }
     playsEnd = start;
@@ -698,7 +702,7 @@ function playsView(q) {
         watcher = new IntersectionObserver(es => {
             if (!es[0].isIntersecting) return;
             if (!playsEnd) return foot.remove();
-            foot.insertAdjacentHTML('beforebegin', playList(playsEnd, 100));
+            foot.insertAdjacentHTML('beforebegin', playList(playsEnd, 100, true));
             watcher.unobserve(foot); watcher.observe(foot);
         }, { rootMargin: '800px' });
         watcher.observe(foot);
