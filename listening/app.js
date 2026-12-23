@@ -747,28 +747,31 @@ function chartsView() {
 
 /* Plays, drawn like a line diagram: every track is a stop, and a break in the line is a break in listening. */
 const GAP = 30 * 60;
-let playsEnd = 0;
+let playsEnd = 0, playsAt = []; // which plays are listed, oldest first
+const playedFrom = i => sourceName(i) || 'Unknown';
 // does the listening that reached play i carry on from the one before it?
 const carriesOn = i => i > 0 && i < DB.times.length && silence(i) <= GAP;
-// more: there are already newer plays on the page above these
 const CLOCK = 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18M12 7.5V12l3 2.5';
 const HOURGLASS = 'M6 3h12M6 21h12M7.5 3v4L12 12l4.5-5V3M7.5 21v-4L12 12l4.5 5v4';
 const mark = (path, name) => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><span class="sr">${name} </span>`;
+// end is a place in playsAt; more: there are already newer plays on the page above these
 function playList(end, count, more = false) {
     const start = Math.max(0, end - count);
+    // plays hidden by a filter still hold a session together
+    const joined = n => { for (let i = playsAt[n - 1] + 1; i <= playsAt[n]; i++) if (!carriesOn(i)) return false; return n > 0 && n < playsAt.length; };
     let html = '', day = '';
-    for (let i = end - 1; i >= start; i--) {
-        const d = playDate(i), k = ymd(d), t = DB.tracks[DB.refs[i]];
+    for (let n = end - 1; n >= start; n--) {
+        const i = playsAt[n], d = playDate(i), k = ymd(d), t = DB.tracks[DB.refs[i]];
         if (k !== day) {
             if (day) html += '</ol>';
             const [a, b] = range(midnight(d), plusDays(midnight(d), 1));
             // a day that carries on from the previous batch already has its heading
-            const carried = i === end - 1 && b > end;
-            html += `${carried ? '' : `<h2 class="day">${DAYS[weekday(d)]} ${longDate(d)} <span>${plays(b - a)}</span></h2>`}<ol class="line${!carried && (more || i < end - 1) && carriesOn(i + 1) ? ' on' : ''}">`;
+            const carried = n === end - 1 && playsAt[end] < b;
+            html += `${carried ? '' : `<h2 class="day">${DAYS[weekday(d)]} ${longDate(d)} <span>${plays(playsAt.filter(x => x >= a && x < b).length)}</span></h2>`}<ol class="line${!carried && (more || n < end - 1) && joined(n + 1) ? ' on' : ''}">`;
             day = k;
         }
         // the line runs on behind the heading when a session goes past midnight
-        const stop = !carriesOn(i) ? 'end' : ymd(playDate(i - 1)) === k ? '' : 'over';
+        const stop = !joined(n) ? 'end' : ymd(playDate(playsAt[n - 1])) === k ? '' : 'over';
         html += `<li class="${stop}"><a class="row" href="${link('track', t.key)}">${art('track', t.key)}
             <span class="what"><span class="name">${esc(t.title)}</span><span class="by">${esc(t.artists.join(', '))}</span>${source(i)}</span><span class="at"><time>${mark(CLOCK, 'Played at')}${clock(d)}</time>${lengthOf(i) ? `<small>${mark(HOURGLASS, 'Length')}${minSec(lengthOf(i))}</small>` : ''}</span></a></li>`;
     }
@@ -778,7 +781,12 @@ function playList(end, count, more = false) {
 let watcher;
 function playsView(q) {
     const day = q.get('day');
-    const end = day ? seek(plusDays(fromYmd(day), 1)) : DB.times.length;
+    const counts = new Map();
+    for (const i of DB.times.keys()) counts.set(playedFrom(i), (counts.get(playedFrom(i)) || 0) + 1);
+    const only = counts.has(q.get('from')) ? q.get('from') : '';
+    playsAt = [...DB.times.keys()].filter(i => !only || playedFrom(i) === only);
+    const last = day ? seek(plusDays(fromYmd(day), 1)) : DB.times.length;
+    const end = playsAt.filter(i => i < last).length;
     setTimeout(() => {
         const foot = $('#older');
         if (!foot) return;
@@ -791,8 +799,9 @@ function playsView(q) {
         watcher.observe(foot);
     });
     return `<div class="bar-head"><h1>${day ? `Up to ${longDate(fromYmd(day))}` : 'Every play'}</h1>
-        <label>Jump to <input type="date" id="jump" value="${day || ''}" min="${ymd(playDate(0))}" max="${ymd(new Date())}"></label></div>
-        ${playList(end, 100) || '<p class="quiet">Nothing before this date.</p>'}<div id="older"></div>`;
+        <label>Jump to <input type="date" id="jump" value="${day || ''}" min="${ymd(playDate(0))}" max="${ymd(new Date())}"></label>
+        ${counts.size > 1 ? `<label>Played from <select id="only"><option value="">Everything</option>${[...counts].sort((a, b) => b[1] - a[1]).map(([name, n]) => `<option value="${esc(name)}" ${name === only ? 'selected' : ''}>${esc(name)} (${num(n)})</option>`).join('')}</select></label>` : ''}</div>
+        ${playList(end, 100) || `<p class="quiet">Nothing ${only ? `from ${esc(only)} ` : ''}before this date.</p>`}<div id="older"></div>`;
 }
 
 function streaks([a, b]) {
@@ -916,17 +925,13 @@ function detail(type, key) {
     cols.forEach(c => { delete c.href; });
 
     const who = a => `<a href="${link('artist', a)}">${esc(a)}</a>`;
-    let sub = 'Artist', maloja;
-    const qs = new URLSearchParams();
-    if (type === 'artist') { qs.append('artist', key); maloja = 'artist'; }
-    else if (type === 'album') {
+    let sub = 'Artist';
+    if (type === 'album') {
         const a = albumInfo(key);
         sub = `Album by ${a.artists.map(who).join(', ') || 'various artists'}`;
-        a.artists.forEach(x => qs.append('albumartist', x)); qs.append('albumtitle', a.title); maloja = 'album';
-    } else {
+    } else if (type === 'track') {
         const t = trackInfo(key);
         sub = `${t.artists.map(who).join(', ')}${t.album ? `<br>on <a href="${link('album', t.album.key)}">${esc(t.album.title)}</a>` : ''}`;
-        t.artists.forEach(x => qs.append('trackartist', x)); qs.append('title', t.title); maloja = 'track';
     }
     const timed = at.filter(lengthOf), time = listened(timed.reduce((a, i) => a + heard(i), 0), timed.length, at.length);
     const long = type === 'track' && timed.length ? lengthOf(timed[0]) : 0;
@@ -940,7 +945,28 @@ function detail(type, key) {
     <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
     ${type === 'artist' && counts.album.size ? albumSection('Albums', ranked(counts.album), '', key) : ''}
     ${type === 'track' ? '' : `<section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>`}
-    <p><a href="${SERVER}/${maloja}?${esc(qs.toString())}">See this in Maloja</a></p>`;
+    <p><a href="${esc(inMaloja(type, key))}">See this in Maloja</a></p>`;
+}
+
+/* ---------- the same page in Maloja ---------- */
+
+function inMaloja(view, key, p) {
+    const qs = new URLSearchParams();
+    if (key && view === 'artist') qs.append('artist', key);
+    else if (key && view === 'album') {
+        const a = albumInfo(key);
+        a.artists.forEach(x => qs.append('albumartist', x)); qs.append('albumtitle', a.title);
+    } else if (key && view === 'track') {
+        const t = trackInfo(key);
+        t.artists.forEach(x => qs.append('trackartist', x)); qs.append('title', t.title);
+    }
+    if (key && view !== 'charts') return `${SERVER}/${view}?${qs}`;
+    const day = d => ymd(d).replace(/-/g, '/');
+    const when = p.type === 'all' ? 'in=alltime' : p.type === 'week' ? `since=${day(p.from)}&until=${day(plusDays(p.to, -1))}`
+        : `in=${day(p.from).slice(0, { day: 10, month: 7, year: 4 }[p.type])}`;
+    if (view === 'charts') return `${SERVER}/charts_${key}s?${when}`;
+    // Maloja has nothing like Habits or Advanced, so those get the plays they are about
+    return view === 'overview' && p.type === 'all' ? SERVER + '/' : `${SERVER}/scrobbles?${when}`;
 }
 
 /* ---------- routing ---------- */
@@ -968,6 +994,11 @@ function render(keepScroll) {
     else if (['artist', 'album', 'track'].includes(view)) { html = detail(view, arg); tab = 'charts'; }
     else { html = overview(); tab = 'overview'; }
     main.innerHTML = html;
+    const known = { artist: () => arg, album: () => albumInfo(arg), track: () => trackInfo(arg) }[view];
+    $('#maloja').href = known ? (known() ? inMaloja(view, arg) : SERVER + '/')
+        : view === 'charts' ? inMaloja(view, state.kind, current())
+        : view === 'plays' ? inMaloja(view, '', q.get('day') ? period('day', fromYmd(q.get('day'))) : period('all'))
+        : inMaloja(tab, '', view === 'advanced' && !q.get('p') ? period('all') : current());
     document.querySelectorAll('.tabs a').forEach(a => a.dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     const cal = ($('.cal', main) || {}).parentElement;
     if (cal) cal.scrollLeft = cal.scrollWidth * (new Date().getMonth() / 12) - cal.clientWidth / 2;
@@ -1045,7 +1076,12 @@ main.addEventListener('input', e => {
 });
 main.addEventListener('change', e => {
     if (e.target.id === 'by') { state.by = e.target.value; state.shown = 50; $('#list').innerHTML = chartRows(); }
-    if (e.target.id === 'jump') location.hash = e.target.value ? `#/plays?day=${e.target.value}` : '#/plays';
+    if (e.target.id === 'jump' || e.target.id === 'only') {
+        const qs = new URLSearchParams(), only = $('#only');
+        if ($('#jump').value) qs.set('day', $('#jump').value);
+        if (only && only.value) qs.set('from', only.value);
+        location.hash = `#/plays${String(qs) && '?' + qs}`;
+    }
 });
 main.addEventListener('click', e => {
     if (e.target.id === 'more') { state.shown += 100; $('#list').innerHTML = chartRows(); }
