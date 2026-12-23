@@ -217,6 +217,8 @@ h2 {
 .look svg { width: 18px; height: 18px; }
 .more-albums { display: block; margin: 14px auto 0; }
 
+.lead { margin-bottom: 10px; }
+
 /* striped lists */
 .rows { border: 1px solid var(--line); }
 .rows li:nth-child(even) { background: var(--alt); }

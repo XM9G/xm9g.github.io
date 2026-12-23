@@ -538,7 +538,7 @@ main.addEventListener('click', e => {
         albumLook = look.dataset.look;
         try { localStorage.setItem('albums', albumLook); } catch { /* storage is off */ }
         main.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b === look));
-    } else if (e.target.closest('.more-albums')) albumSet.all = true;
+    } else if (e.target.closest('#albums .more-albums')) albumSet.all = true;
     else return;
     $('#albums').innerHTML = albumBody();
 });
@@ -694,6 +694,26 @@ function tick() {
     $('#gone i').style.width = `${played()}%`;
 }
 
+/* ---------- forgotten favourites: played a lot once, but not for a while ---------- */
+
+const FORGOTTEN = { plays: 8, weeks: 3 };
+let allForgotten = false;
+function forgotten() {
+    const last = new Map(), cut = Date.now() / 1000 - FORGOTTEN.weeks * 7 * 86400;
+    DB.refs.forEach((ref, i) => last.set(DB.tracks[ref].key, DB.times[i]));
+    return ranked(tally([0, DB.times.length]).track).filter(e => e.n >= FORGOTTEN.plays && last.get(e.key) < cut)
+        .map((e, i) => ({ ...e, rank: i + 1, also: `${Math.round((midnight(new Date()) - midnight(new Date(last.get(e.key) * 1000))) / DAY)} days ago` }));
+}
+function forgottenBody(list = forgotten()) {
+    return rows('track', allForgotten ? list : list.slice(0, 5))
+        + (!allForgotten && list.length > 5 ? `<button type="button" class="button more-albums" id="remember">Show all ${num(list.length)}</button>` : '');
+}
+main.addEventListener('click', e => {
+    if (e.target.id !== 'remember') return;
+    allForgotten = true;
+    $('#forgotten').innerHTML = forgottenBody();
+});
+
 function overview() {
     const p = current(), r = range(p.from, p.to), now = tally(r);
     const pr = previousRange(p), before = pr && tally(pr.range);
@@ -716,6 +736,7 @@ function overview() {
     const summary = `Busiest: ${best.full.replace(/^(on|in|from) /, '')}, ${plays(best.n)}`;
     const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
     const base = comparedWith(p), then = base && tally(base.range), moved = kind => mover(base, then, kind);
+    const lost = p.type === 'all' ? forgotten() : [];
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
     return `${latest}${periodBar(p, 'overview')}
@@ -728,7 +749,8 @@ function overview() {
     </section>
     <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6), '', moved('artist'))}</section>
     ${albums.length ? albumSection('Top albums', albums, more('album'), '', moved('album')) : ''}
-    <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10), moved('track'))}</section>`;
+    <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10), moved('track'))}</section>
+    ${p.type === 'all' && lost.length ? `<section><h2>Forgotten favourites</h2><p class="quiet small lead">Played at least ${FORGOTTEN.plays} times, but not in the last ${FORGOTTEN.weeks} weeks.</p><div id="forgotten">${forgottenBody(lost)}</div></section>` : ''}`;
 }
 
 const KINDS = [['artist', 'Artists'], ['album', 'Albums'], ['track', 'Tracks']];
