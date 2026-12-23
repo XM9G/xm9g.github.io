@@ -243,6 +243,9 @@ function previousRange(p) {
     return { range: range(prev.from, to), partial, name: p.prevName };
 }
 
+// what the arrows on a chart compare with; all time looks a week back
+const comparedWith = p => p.type !== 'all' ? previousRange(p) : { range: range(playDate(0), new Date(Date.now() - 7 * DAY)), name: 'a week ago' };
+
 /* ---------- counting ---------- */
 
 function tally([a, b]) {
@@ -502,14 +505,14 @@ function row(type, e, max, extra = '') {
         <span class="bar"><i style="width:${(e.n / max * 100).toFixed(1)}%"></i></span></span>
         <span class="n">${e.show || num(e.n)}${e.also ? `<small>${e.also}</small>` : ''}</span></a></li>`;
 }
-const rows = (type, list) => list.length
-    ? `<ol class="rows">${list.map(e => row(type, e, Math.max(...list.map(x => x.n)))).join('')}</ol>`
+const rows = (type, list, move = () => '') => list.length
+    ? `<ol class="rows">${list.map(e => row(type, e, Math.max(...list.map(x => x.n)), move(e))).join('')}</ol>`
     : '<p class="quiet">Nothing here yet.</p>';
 
 // without: an artist whose name would only repeat under each of their albums
-const cards = (type, list, without) => `<ol class="cards">${list.map(e => {
+const cards = (type, list, without, move = () => '') => `<ol class="cards">${list.map(e => {
     const by = type === 'album' && byline(type, e.key);
-    return `<li><a href="${link(type, e.key)}"><span class="cover">${art(type, e.key)}${certMark(type, e.key)}</span>
+    return `<li><a href="${link(type, e.key)}"><span class="cover">${art(type, e.key)}${certMark(type, e.key)}${move(e).replace('<small>–</small>', '')}</span>
     <span class="name">${esc(nameOf(type, e.key))}</span>${by && by !== without ? `<span class="by">${esc(by)}</span>` : ''}<span class="by">${plays(e.n)}</span></a></li>`;
 }).join('')}</ol>`;
 
@@ -520,12 +523,12 @@ let albumLook = 'grid', albumSet = null;
 try { albumLook = localStorage.getItem('albums') === 'list' ? 'list' : 'grid'; } catch { /* storage is off */ }
 
 function albumBody() {
-    const { list, all, without } = albumSet, some = all ? list : list.slice(0, SOME);
-    return (albumLook === 'grid' ? cards('album', some, without) : rows('album', some))
+    const { list, all, without, move } = albumSet, some = all ? list : list.slice(0, SOME);
+    return (albumLook === 'grid' ? cards('album', some, without, move) : rows('album', some, move))
         + (without && some.length < list.length ? `<button type="button" class="button more-albums">Show all ${num(list.length)}</button>` : '');
 }
-function albumSection(title, list, extra = '', without = '') {
-    albumSet = { list, without, all: false };
+function albumSection(title, list, extra = '', without = '', move) {
+    albumSet = { list, without, all: false, move };
     const pick = (look, label, path) => `<button type="button" data-look="${look}" aria-pressed="${albumLook === look}" aria-label="${label}" title="${label}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></button>`;
     return `<section><h2>${title}<span class="tools">${extra}<span class="look">${pick('grid', 'Grid', 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z')}${pick('list', 'List', 'M9 6h12M9 12h12M9 18h12M4 6h1M4 12h1M4 18h1')}</span></span></h2><div id="albums">${albumBody()}</div></section>`;
 }
@@ -535,7 +538,7 @@ main.addEventListener('click', e => {
         albumLook = look.dataset.look;
         try { localStorage.setItem('albums', albumLook); } catch { /* storage is off */ }
         main.querySelectorAll('[data-look]').forEach(b => b.setAttribute('aria-pressed', b === look));
-    } else if (e.target.closest('.more-albums')) albumSet.all = true;
+    } else if (e.target.closest('#albums .more-albums')) albumSet.all = true;
     else return;
     $('#albums').innerHTML = albumBody();
 });
@@ -677,6 +680,40 @@ function delta(now, before, show = num) {
     return `<span class="delta ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '▲' : '▼'} ${show(Math.abs(diff))}<span class="sr"> ${diff > 0 ? 'more' : 'fewer'}</span></span>`;
 }
 
+// Maloja only says when a song started, so it counts as playing until its length runs out
+const sinceLast = () => Date.now() / 1000 - DB.times[DB.times.length - 1];
+const nowPlaying = () => sinceLast() < lengthOf(DB.times.length - 1);
+const played = () => Math.min(100, Math.max(0, sinceLast()) / (lengthOf(DB.times.length - 1) || 1) * 100).toFixed(1);
+const lastPlayed = () => nowPlaying() ? `<b>Playing now</b>, ${minSec(Math.max(0, Math.floor(sinceLast())))} in` : `Last played, ${ago(playDate(DB.times.length - 1))}`;
+function tick() {
+    const el = $('#ago');
+    if (!el || document.hidden) return;
+    const text = lastPlayed();
+    if (el.innerHTML !== text) el.innerHTML = text;
+    $('#gone').hidden = !nowPlaying();
+    $('#gone i').style.width = `${played()}%`;
+}
+
+/* ---------- forgotten favourites: played a lot once, but not for a while ---------- */
+
+const FORGOTTEN = { plays: 8, weeks: 3 };
+let allForgotten = false;
+function forgotten() {
+    const last = new Map(), cut = Date.now() / 1000 - FORGOTTEN.weeks * 7 * 86400;
+    DB.refs.forEach((ref, i) => last.set(DB.tracks[ref].key, DB.times[i]));
+    return ranked(tally([0, DB.times.length]).track).filter(e => e.n >= FORGOTTEN.plays && last.get(e.key) < cut)
+        .map((e, i) => ({ ...e, rank: i + 1, also: `${Math.round((midnight(new Date()) - midnight(new Date(last.get(e.key) * 1000))) / DAY)} days ago` }));
+}
+function forgottenBody(list = forgotten()) {
+    return rows('track', allForgotten ? list : list.slice(0, 5))
+        + (!allForgotten && list.length > 5 ? `<button type="button" class="button more-albums" id="remember">Show all ${num(list.length)}</button>` : '');
+}
+main.addEventListener('click', e => {
+    if (e.target.id !== 'remember') return;
+    allForgotten = true;
+    $('#forgotten').innerHTML = forgottenBody();
+});
+
 function overview() {
     const p = current(), r = range(p.from, p.to), now = tally(r);
     const pr = previousRange(p), before = pr && tally(pr.range);
@@ -686,9 +723,9 @@ function overview() {
     const time = listened(now.seconds, now.timed, now.plays);
 
     const latest = `<a class="latest" href="${link('track', t.key)}">${art('track', t.key, 'big')}
-        <span><span class="label">Last played, <span id="ago">${ago(playDate(last))}</span></span>
+        <span><span class="label" id="ago">${lastPlayed()}</span>
         <strong>${esc(t.title)}</strong><span>${esc(t.artists.join(', '))}</span>
-        ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}</span></a>`;
+        ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}<span class="gone" id="gone" ${nowPlaying() ? '' : 'hidden'}><i style="width:${played()}%"></i></span></span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
     const { cols } = p.type === 'day' ? hourCols(p.from, span(...r)) : buckets(p.from, p.to, span(...r), p.type === 'all' ? 366 : 62);
@@ -698,6 +735,8 @@ function overview() {
     const [, big, unit] = duration(time).match(/^([\d,]+(?: hr \d+)?) (.+)$/);
     const summary = `Busiest: ${best.full.replace(/^(on|in|from) /, '')}, ${plays(best.n)}`;
     const fig = (n, label, b) => `<div><dt>${label}</dt><dd>${num(n)}${pr ? delta(n, b) : ''}</dd></div>`;
+    const base = comparedWith(p), then = base && tally(base.range), moved = kind => mover(base, then, kind);
+    const lost = p.type === 'all' ? forgotten() : [];
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
     return `${latest}${periodBar(p, 'overview')}
@@ -706,14 +745,25 @@ function overview() {
         ${time ? `<p class="total"><strong>${big}</strong> ${unit}${p.type === 'day' ? '' : `<small>${duration(time / days)} a day</small>`}${timeBefore ? delta(time, timeBefore, duration) : ''}</p>` : ''}</div>
         ${columns(cols, summary)}
         <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${p.type === 'all' ? fig(days, 'Days') : fig(discovered, 'New artists', discoveredBefore)}</dl>
-        ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
+        ${then && then.plays ? `<p class="quiet small">Arrows compare with ${base.partial ? 'the same point in ' : ''}${base.name}.</p>` : ''}
     </section>
-    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6))}</section>
-    ${albums.length ? albumSection('Top albums', albums, more('album')) : ''}
-    <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10))}</section>`;
+    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist).slice(0, 6), '', moved('artist'))}</section>
+    ${albums.length ? albumSection('Top albums', albums, more('album'), '', moved('album')) : ''}
+    <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10), moved('track'))}</section>
+    ${p.type === 'all' && lost.length ? `<section><h2>Forgotten favourites</h2><p class="quiet small lead">Played at least ${FORGOTTEN.plays} times, but not in the last ${FORGOTTEN.weeks} weeks.</p><div id="forgotten">${forgottenBody(lost)}</div></section>` : ''}`;
 }
 
 const KINDS = [['artist', 'Artists'], ['album', 'Albums'], ['track', 'Tracks']];
+// places gained or lost since the chart before
+function mover(pr, then, kind, byTime) {
+    if (!pr || !then.plays) return () => '';
+    const old = new Map(ranked(byTime ? timesIn(then, kind) : then[kind]).map(e => [e.key, e.rank]));
+    return e => {
+        const was = old.get(e.key), d = was - e.rank;
+        if (!was) return '<small>new</small>';
+        return d ? `<small class="${d > 0 ? 'up' : 'down'}"><span aria-hidden="true">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</span><span class="sr">${d > 0 ? 'up' : 'down'} ${Math.abs(d)}</span></small>` : '<small>–</small>';
+    };
+}
 function chartRows() {
     const p = current(), k = state.kind;
     const now = tally(range(p.from, p.to)), time = timesIn(now, k), byTime = state.by === 'time';
@@ -721,20 +771,13 @@ function chartRows() {
         const long = time.get(e.key) ? duration(time.get(e.key)) : '';
         return byTime ? { ...e, show: long || 'Unknown', also: plays(now[k].get(e.key)) } : { ...e, also: long };
     });
-    const pr = previousRange(p), then = pr && tally(pr.range);
-    const old = pr ? new Map(ranked(byTime ? timesIn(then, k) : then[k]).map(e => [e.key, e.rank])) : null;
+    const pr = comparedWith(p), move = mover(pr, pr && tally(pr.range), k, byTime);
     const q = state.find.trim().toLowerCase();
     const list = q ? all.filter(e => e.key.toLowerCase().includes(q)) : all;
     if (!list.length) return `<p class="quiet">${q ? 'No match in this period.' : 'Nothing played in this stretch.'}</p>`;
-    const move = e => {
-        if (!old || !old.size) return '';
-        const was = old.get(e.key);
-        if (!was) return '<small>new</small>';
-        const d = was - e.rank;
-        return d ? `<small class="${d > 0 ? 'up' : 'down'}">${d > 0 ? '▲' : '▼'}${Math.abs(d)}</small>` : '<small>–</small>';
-    };
     return `<ol class="rows">${list.slice(0, state.shown).map(e => row(k, e, all[0].n || 1, move(e))).join('')}</ol>
-        ${list.length > state.shown ? `<button type="button" class="button" id="more">Show more (${num(list.length - state.shown)} left)</button>` : ''}`;
+        ${list.length > state.shown ? `<button type="button" class="button" id="more">Show more (${num(list.length - state.shown)} left)</button>` : ''}
+        ${pr && pr.range[1] > pr.range[0] ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}`;
 }
 function chartsView() {
     const p = current();
@@ -940,13 +983,19 @@ function detail(type, key) {
     <div class="hero ${certOf(type, key) || ''}">${art(type, key, 'huge')}<div><h1>${esc(nameOf(type, key))}</h1><p>${sub}</p>
         <p class="total"><strong>${num(at.length)}</strong> ${at.length === 1 ? 'play' : 'plays'}</p>
         ${long ? `<p>${minSec(long)} long</p>` : ''}${time ? `<p>About ${duration(time)} of listening</p>` : ''}
-        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}${certProgress(type, key, at.length)}</div></div>
+        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}${certProgress(type, key, at.length)}
+        <a class="button" href="${esc(appleMusic(type, key))}" target="_blank" rel="noopener">Find in Apple Music</a></div></div>
     <dl class="figures dates"><div><dt>First played</dt><dd>${longDate(first)}</dd></div><div><dt>Last played</dt><dd>${longDate(last)}</dd></div></dl>
     <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
     ${type === 'artist' && counts.album.size ? albumSection('Albums', ranked(counts.album), '', key) : ''}
     ${type === 'track' ? '' : `<section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>`}
     <p><a href="${esc(inMaloja(type, key))}">See this in Maloja</a></p>`;
 }
+
+const appleMusic = (type, key) => {
+    const by = type === 'track' ? trackInfo(key).artists[0] : type === 'album' ? albumInfo(key).artists[0] : '';
+    return `https://music.apple.com/au/search?term=${encodeURIComponent([nameOf(type, key), by].filter(Boolean).join(' '))}`;
+};
 
 /* ---------- the same page in Maloja ---------- */
 
@@ -1090,6 +1139,48 @@ main.addEventListener('click', e => {
 
 advancedEvents(main);
 
+/* ---------- search, from any page ---------- */
+
+const finder = $('#finder'), query = $('#query'), results = $('#results');
+const plain = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase();
+let everything = { len: -1 }; // all-time charts, with their names made easy to match
+function searchable() {
+    if (everything.db !== DB || everything.len !== DB.times.length) {
+        const all = tally([0, DB.times.length]);
+        everything = { db: DB, len: DB.times.length, kinds: KINDS.map(([k, name]) => [k, name, ranked(all[k]).map(e => ({ ...e, name: plain(nameOf(k, e.key)), text: plain(`${nameOf(k, e.key)} ${byline(k, e.key)}`) }))]) };
+    }
+    return everything.kinds;
+}
+function searchResults() {
+    const q = plain(query.value.trim()), words = q.split(/\s+/);
+    if (!q) return '<p class="quiet">Any artist, album or track that has been played.</p>';
+    // names that start with it come first, then names with those words, then whatever is by someone with them
+    const has = (text, w) => text.startsWith(w) || text.includes(' ' + w) || text.includes('(' + w);
+    const fit = e => e.name.startsWith(q) ? 0 : words.every(w => has(e.name, w)) ? 1 : words.every(w => has(e.text, w)) ? 2 : 3;
+    return searchable().map(([kind, name, list]) => {
+        const found = list.filter(e => words.every(w => e.text.includes(w))).sort((a, b) => fit(a) - fit(b) || b.n - a.n).slice(0, kind === 'track' ? 8 : 4);
+        return found.length ? `<h3>${name}</h3>${rows(kind, found)}` : '';
+    }).join('') || '<p class="quiet">Nothing found.</p>';
+}
+function openSearch() {
+    if (finder.open) return;
+    results.innerHTML = searchResults();
+    finder.showModal();
+    query.select();
+}
+$('#search').onclick = openSearch;
+$('#shut').onclick = () => finder.close();
+query.oninput = () => { results.innerHTML = searchResults(); finder.scrollTop = 0; };
+query.onkeydown = e => { if (e.key === 'Escape') { e.preventDefault(); finder.close(); } }; // it would only clear the box
+$('form', finder).onsubmit = e => { e.preventDefault(); const a = $('a', results); if (a) a.click(); };
+finder.onclick = e => { if (e.target === finder || e.target.closest('a')) finder.close(); };
+addEventListener('hashchange', () => finder.close());
+addEventListener('keydown', e => {
+    if (e.key !== '/' || e.ctrlKey || e.metaKey || e.altKey || /^(INPUT|SELECT|TEXTAREA)$/.test(e.target.tagName)) return;
+    e.preventDefault();
+    openSearch();
+});
+
 /* ---------- keeping up to date ---------- */
 
 const status = $('#sync');
@@ -1131,10 +1222,9 @@ async function sync(full) {
 
 $('#reload').onclick = () => sync(true);
 setInterval(() => {
-    const el = $('#ago');
-    if (el && DB.times.length) el.textContent = ago(playDate(DB.times.length - 1));
     if (!document.hidden && DB.times.length) sync();
 }, POLL_MS);
+setInterval(tick, 1000);
 document.addEventListener('visibilitychange', () => {
     if (!document.hidden && DB.times.length && Date.now() - DB.checked > POLL_MS) sync();
 });
