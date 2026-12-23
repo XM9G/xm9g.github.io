@@ -916,17 +916,13 @@ function detail(type, key) {
     cols.forEach(c => { delete c.href; });
 
     const who = a => `<a href="${link('artist', a)}">${esc(a)}</a>`;
-    let sub = 'Artist', maloja;
-    const qs = new URLSearchParams();
-    if (type === 'artist') { qs.append('artist', key); maloja = 'artist'; }
-    else if (type === 'album') {
+    let sub = 'Artist';
+    if (type === 'album') {
         const a = albumInfo(key);
         sub = `Album by ${a.artists.map(who).join(', ') || 'various artists'}`;
-        a.artists.forEach(x => qs.append('albumartist', x)); qs.append('albumtitle', a.title); maloja = 'album';
-    } else {
+    } else if (type === 'track') {
         const t = trackInfo(key);
         sub = `${t.artists.map(who).join(', ')}${t.album ? `<br>on <a href="${link('album', t.album.key)}">${esc(t.album.title)}</a>` : ''}`;
-        t.artists.forEach(x => qs.append('trackartist', x)); qs.append('title', t.title); maloja = 'track';
     }
     const timed = at.filter(lengthOf), time = listened(timed.reduce((a, i) => a + heard(i), 0), timed.length, at.length);
     const long = type === 'track' && timed.length ? lengthOf(timed[0]) : 0;
@@ -940,7 +936,28 @@ function detail(type, key) {
     <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
     ${type === 'artist' && counts.album.size ? albumSection('Albums', ranked(counts.album), '', key) : ''}
     ${type === 'track' ? '' : `<section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>`}
-    <p><a href="${SERVER}/${maloja}?${esc(qs.toString())}">See this in Maloja</a></p>`;
+    <p><a href="${esc(inMaloja(type, key))}">See this in Maloja</a></p>`;
+}
+
+/* ---------- the same page in Maloja ---------- */
+
+function inMaloja(view, key, p) {
+    const qs = new URLSearchParams();
+    if (key && view === 'artist') qs.append('artist', key);
+    else if (key && view === 'album') {
+        const a = albumInfo(key);
+        a.artists.forEach(x => qs.append('albumartist', x)); qs.append('albumtitle', a.title);
+    } else if (key && view === 'track') {
+        const t = trackInfo(key);
+        t.artists.forEach(x => qs.append('trackartist', x)); qs.append('title', t.title);
+    }
+    if (key && view !== 'charts') return `${SERVER}/${view}?${qs}`;
+    const day = d => ymd(d).replace(/-/g, '/');
+    const when = p.type === 'all' ? 'in=alltime' : p.type === 'week' ? `since=${day(p.from)}&until=${day(plusDays(p.to, -1))}`
+        : `in=${day(p.from).slice(0, { day: 10, month: 7, year: 4 }[p.type])}`;
+    if (view === 'charts') return `${SERVER}/charts_${key}s?${when}`;
+    // Maloja has nothing like Habits or Advanced, so those get the plays they are about
+    return view === 'overview' && p.type === 'all' ? SERVER + '/' : `${SERVER}/scrobbles?${when}`;
 }
 
 /* ---------- routing ---------- */
@@ -968,6 +985,11 @@ function render(keepScroll) {
     else if (['artist', 'album', 'track'].includes(view)) { html = detail(view, arg); tab = 'charts'; }
     else { html = overview(); tab = 'overview'; }
     main.innerHTML = html;
+    const known = { artist: () => arg, album: () => albumInfo(arg), track: () => trackInfo(arg) }[view];
+    $('#maloja').href = known ? (known() ? inMaloja(view, arg) : SERVER + '/')
+        : view === 'charts' ? inMaloja(view, state.kind, current())
+        : view === 'plays' ? inMaloja(view, '', q.get('day') ? period('day', fromYmd(q.get('day'))) : period('all'))
+        : inMaloja(tab, '', view === 'advanced' && !q.get('p') ? period('all') : current());
     document.querySelectorAll('.tabs a').forEach(a => a.dataset.tab === tab ? a.setAttribute('aria-current', 'page') : a.removeAttribute('aria-current'));
     const cal = ($('.cal', main) || {}).parentElement;
     if (cal) cal.scrollLeft = cal.scrollWidth * (new Date().getMonth() / 12) - cal.clientWidth / 2;
