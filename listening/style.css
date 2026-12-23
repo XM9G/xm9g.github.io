@@ -233,7 +233,7 @@ input[type=search] { width: 100%; }
 .line li::before { content: ''; position: absolute; left: 9px; width: 6px; top: 50%; height: 100%; background: var(--mark); }
 .line li.end::before { display: none; }
 .line li.end { margin-bottom: 18px; }
-.line li::after { content: ''; position: absolute; left: 4px; top: calc(50% - 8px); width: 16px; height: 16px; border-radius: 50%; background: var(--bg); border: 4px solid #fff; }
+.line li::after { content: ''; position: absolute; box-sizing: border-box; left: 0; top: calc(50% - 12px); width: 24px; height: 24px; border-radius: 50%; background: var(--bg); border: 4px solid #fff; }
 .line .row { border-radius: 5px; }
 
 /* habits */
