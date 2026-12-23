@@ -323,6 +323,9 @@ const rows = (type, list) => list.length
     ? `<ol class="rows">${list.map(e => row(type, e, list[0].n)).join('')}</ol>`
     : '<p class="quiet">Nothing here yet.</p>';
 
+const cards = (type, list) => `<ol class="cards">${list.slice(0, 6).map(e => `<li><a href="${link(type, e.key)}">${art(type, e.key)}
+    <span class="name">${esc(nameOf(type, e.key))}</span>${type === 'album' ? `<span class="by">${esc(byline(type, e.key))}</span>` : ''}<span class="by">${plays(e.n)}</span></a></li>`).join('')}</ol>`;
+
 /* ---------- column chart ---------- */
 
 const charts = [];
@@ -430,10 +433,10 @@ function periodBar(p, view) {
         ? `<a class="step" href="${url(p.type, step(p, dir))}" aria-label="${name}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></a>`
         : `<span class="step off" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="${path}"/></svg></span>`;
     return `<div class="period">
-        <div class="seg" role="group" aria-label="Time period">${TYPES.map(([t, n]) => `<a href="${url(t, t === 'all' ? null : anchor)}" ${t === p.type ? 'aria-current="true"' : ''}>${n}</a>`).join('')}</div>
         <div class="when">${p.type === 'all' ? '' : arrow(-1, p.from > playDate(0), 'Earlier', 'M15 5l-7 7 7 7')}
         <h1>${p.label}</h1>
         ${p.type === 'all' ? '' : arrow(1, p.to <= now, 'Later', 'M9 5l7 7-7 7')}</div>
+        <div class="seg" role="group" aria-label="Time period">${TYPES.map(([t, n]) => `<a href="${url(t, t === 'all' ? null : anchor)}" ${t === p.type ? 'aria-current="true"' : ''}>${n}</a>`).join('')}</div>
     </div>`;
 }
 
@@ -468,18 +471,15 @@ function overview() {
     const albums = ranked(now.album), more = kind => `<a class="more" href="#/charts/${kind}">All ${num(now[kind].size)}</a>`;
 
     return `${latest}${periodBar(p, 'overview')}
-    <section>
+    <section><h2>Plays over time</h2>
         <p class="total"><strong>${num(now.plays)}</strong> plays ${before && before.plays ? delta(now.plays, before.plays) : ''}</p>
         ${columns(cols, summary)}
         <dl class="figures">${fig(now.artist.size, 'Artists', before && before.artist.size)}${fig(now.album.size, 'Albums', before && before.album.size)}${fig(now.track.size, 'Tracks', before && before.track.size)}${fig(discovered, 'New artists', discoveredBefore)}</dl>
         ${before && before.plays ? `<p class="quiet small">Arrows compare with ${pr.partial ? 'the same point in ' : ''}${pr.name}.</p>` : ''}
     </section>
-    ${albums.length ? `<section><h2>Top albums ${more('album')}</h2>
-        <ol class="covers">${albums.slice(0, 9).map(e => `<li><a href="${link('album', e.key)}">${art('album', e.key)}<span class="name">${esc(nameOf('album', e.key))}</span><span class="by">${esc(byline('album', e.key))}</span><span class="by">${plays(e.n)}</span></a></li>`).join('')}</ol></section>` : ''}
-    <div class="two">
-        <section><h2>Top artists ${more('artist')}</h2>${rows('artist', ranked(now.artist).slice(0, 5))}</section>
-        <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 5))}</section>
-    </div>`;
+    <section><h2>Top artists ${more('artist')}</h2>${cards('artist', ranked(now.artist))}</section>
+    ${albums.length ? `<section><h2>Top albums ${more('album')}</h2>${cards('album', albums)}</section>` : ''}
+    <section><h2>Top tracks ${more('track')}</h2>${rows('track', ranked(now.track).slice(0, 10))}</section>`;
 }
 
 const KINDS = [['artist', 'Artists'], ['album', 'Albums'], ['track', 'Tracks']];
@@ -681,7 +681,7 @@ function detail(type, key) {
         <p class="total"><strong>${num(at.length)}</strong> ${at.length === 1 ? 'play' : 'plays'}</p>
         ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}</div></div>
     <dl class="figures dates"><div><dt>First played</dt><dd>${longDate(first)}</dd></div><div><dt>Last played</dt><dd>${longDate(last)}</dd></div></dl>
-    <section>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
+    <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
     ${type === 'track' ? '' : `<div class="two"><section><h2>Tracks</h2>${rows('track', ranked(counts.track).slice(0, type === 'album' ? 40 : 10))}</section>
     ${type === 'artist' && counts.album.size ? `<section><h2>Albums</h2>${rows('album', ranked(counts.album).slice(0, 10))}</section>` : ''}</div>`}
     <p><a href="${SERVER}/${maloja}?${esc(qs.toString())}">See this in Maloja</a></p>`;
