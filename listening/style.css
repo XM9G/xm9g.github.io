@@ -218,7 +218,7 @@ h2 {
 .lead { margin-bottom: 10px; }
 
 /* striped lists */
-.unplayed .name, .unplayed .n, .unplayed .rank { color: var(--soft); }
+.row.unplayed .name, .unplayed .n, .unplayed .rank { color: var(--soft); }
 .row.unplayed:hover { background: none; }
 .row.unplayed:hover .name { text-decoration: none; }
 .unplayed .n { font-size: .84rem; }

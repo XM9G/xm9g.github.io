@@ -1,6 +1,6 @@
 name: Song lengths
 
-# Looks up the length of any new songs once a day for /listening/
+# Looks up any new songs and albums once a day for /listening/
 on:
   schedule:
     - cron: '23 17 * * *'
@@ -27,7 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          git add listening/lengths.json listening/covers.json
+          git add listening/lengths.json listening/covers.json listening/albums.json
           git diff --cached --quiet && exit 0
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'

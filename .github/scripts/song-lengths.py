@@ -149,16 +149,31 @@ def short(title):
 EXTRAS = r'\b(demo|live|remix|mix|mono|stereo|version|instrumental|session|alternate|outtake|rough|take|acoustic|edit|rehearsal)s?\b'
 
 
+def is_extra(title):
+    return bool(re.search(r'(\(|\[|\s-\s).*' + EXTRAS, title, re.I))
+
+
 def songs(tracks):
-    """[title, seconds] for each, with a 1 after the ones on discs of demos, remixes and repeats."""
-    out, before = [], set()
+    """[title, seconds] for each, with a 1 after bonus songs: demos, remixes and repeats after the album itself."""
+    out, before, end = [], set(), 0
     for disc in sorted({t.get('disk_number', 1) for t in tracks}):
         these = [t for t in tracks if t.get('disk_number', 1) == disc]
-        extra = [t for t in these if short(t['title']) in before or re.search(r'(\(|\[|\s-\s).*' + EXTRAS, t['title'], re.I)]
-        bonus = bool(before) and len(extra) * 2 >= len(these)
-        out += [[t['title'], t['duration'], *([1] if bonus else [])] for t in these]
+        extra = [t for t in these if short(t['title']) in before or is_extra(t['title'])]
+        if end == len(out) and not (before and len(extra) * 2 >= len(these)):
+            end += len(these)
+        out += [[t['title'], t['duration']] for t in these]
         before |= {short(t['title']) for t in these}
-    return out
+    return mark_bonus(out, end)
+
+
+def mark_bonus(out, end):
+    """Everything from end on is bonus, and so are other versions of earlier songs just before it."""
+    whole = end
+    while end > 1 and is_extra(out[end - 1][0]) and short(out[end - 1][0]) in {short(o[0]) for o in out[:end - 1]}:
+        end -= 1
+    if end < 8:  # a remix EP, not an album with extras
+        end = whole
+    return [o[:2] if i < end else [*o[:2], 1] for i, o in enumerate(out)]
 
 
 def track_list(album):

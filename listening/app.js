@@ -1023,8 +1023,9 @@ function onAlbum(key) {
     // (Live) for (Live 2007), or a missing The, as long as only one song it could be is left
     const taken = new Set(out.values());
     odd.forEach(i => {
-        const could = [...new Set(ALBUMS[key].filter(x => loose(x[0]) === loose(DB.tracks[i].title)).map(x => bare(x[0])))].filter(n => !taken.has(n));
-        if (could.length === 1) out.set(i, could[0]);
+        const like = ALBUMS[key].filter(x => loose(x[0]) === loose(DB.tracks[i].title) && !taken.has(bare(x[0])));
+        const could = new Set((like.some(x => !x[2]) ? like.filter(x => !x[2]) : like).map(x => bare(x[0])));
+        if (could.size === 1) out.set(i, [...could][0]);
     });
     return out;
 }
@@ -1079,7 +1080,7 @@ function albumTracks(key, played) {
     });
     const max = Math.max(1, ...songs.map(x => x.n)), rest = played.filter(e => !used.has(e.key));
     const line = x => {
-        const inside = `<span class="rank">${x.no}</span><span class="what"><span class="name">${esc(x.title)}</span>${x.n ? `<span class="bar"><i style="width:${(x.n / max * 100).toFixed(1)}%"></i></span>` : ''}</span>
+        const inside = `<span class="rank">${x.no}</span><span class="what"><span class="name">${esc(x.title.replace(/\s*([([][^)\]]*remaster[^)\]]*[)\]]|- [^-]*remaster[^-]*$)/i, ''))}</span>${x.n ? `<span class="bar"><i style="width:${(x.n / max * 100).toFixed(1)}%"></i></span>` : ''}</span>
             <span class="n">${x.n ? num(x.n) : 'Not played'}${x.sec ? `<small>${minSec(x.sec)}</small>` : ''}</span>`;
         return `<li>${x.n ? `<a class="row" href="${link('track', x.key)}">${inside}</a>` : `<span class="row unplayed">${inside}</span>`}</li>`;
     };
