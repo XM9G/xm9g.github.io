@@ -218,6 +218,10 @@ h2 {
 .lead { margin-bottom: 10px; }
 
 /* striped lists */
+.row.unplayed .name, .unplayed .n, .unplayed .rank { color: var(--soft); }
+.row.unplayed:hover { background: none; }
+.row.unplayed:hover .name { text-decoration: none; }
+.unplayed .n { font-size: .84rem; }
 .rows { border: 1px solid var(--line); }
 .rows li:nth-child(even) { background: var(--alt); }
 .row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; color: var(--ink); text-decoration: none; }
@@ -408,6 +412,9 @@ progress { width: 100%; margin-top: 14px; accent-color: var(--mark); }
 
 @media (min-width: 760px) {
     body { padding-bottom: 0; }
+    .top { position: sticky; top: 0; }
+    html { scroll-padding-top: 64px; } /* so jumping to something doesn't leave it under the bar */
+    .day { top: 52px; }
     .top .wrap { max-width: none; padding-left: 8px; }
     .tabs { position: static; padding: 0; border: 0; margin-left: 12px; }
     .tabs a { flex: none; height: 52px; padding: 0 24px; font-size: 1rem; color: var(--ink); }

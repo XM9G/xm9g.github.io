@@ -163,6 +163,7 @@ function advanced(p) {
     if (!n) return periodBar(p, 'advanced') + '<p class="quiet">Nothing played in this stretch.</p>';
 
     const idx = [...span(...r)];
+    const whole = wholeAlbums(r);
     const people = DB.tracks.map(credited);
     const T = i => DB.tracks[DB.refs[i]];
     const main1 = i => people[DB.refs[i]][0] || 'Unknown';
@@ -437,6 +438,7 @@ function advanced(p) {
         ${box('Top tracks', rows('track', tracks.slice(0, 10)))}
         ${box('Top albums', rows('album', albums.slice(0, 10)))}
         ${box('Albums explored deepest', rows('album', ranked(depth).slice(0, 10)), 'By number of different tracks played.')}
+        ${whole.length ? box('Albums played right through', rows('album', whole.slice(0, 10)), 'Every song in order, with nothing else in between.') : ''}
         ${box('Comfort tracks', rows('track', comfort.slice(0, 10)), 'By number of different days played.')}
         ${box('Top featured guests', rows('artist', guests.slice(0, 10)), 'Plays where they were not the main artist.')}
         ${byLength.length ? `${box('Longest songs', lengthRows(byLength.slice(0, 5)))}
