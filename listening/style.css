@@ -172,8 +172,6 @@ h2 {
 .cert { flex: none; margin-left: 6px; }
 .cert svg, .award svg { display: block; width: 16px; height: 16px; stroke: #111; stroke-width: 1; fill: rgb(var(--cert)); }
 .cert circle:last-child, .award circle:last-child { fill: #111; }
-/* places gained or lost */
-.cover small { position: absolute; left: 6px; bottom: 6px; padding: 1px 6px; border-radius: 3px; background: rgba(0, 0, 0, .8); font-size: .75rem; }
 .cover .cert { position: absolute; top: 6px; right: 6px; margin: 0; }
 .cover .cert svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
 .hero.gold, .hero.platinum, .hero.diamond { border-color: rgb(var(--cert)); background: linear-gradient(135deg, rgba(var(--cert), .3), transparent 45%), var(--panel); }
