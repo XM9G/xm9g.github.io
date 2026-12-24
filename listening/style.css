@@ -218,6 +218,10 @@ h2 {
 .lead { margin-bottom: 10px; }
 
 /* striped lists */
+.unplayed .name, .unplayed .n, .unplayed .rank { color: var(--soft); }
+.row.unplayed:hover { background: none; }
+.row.unplayed:hover .name { text-decoration: none; }
+.unplayed .n { font-size: .84rem; }
 .rows { border: 1px solid var(--line); }
 .rows li:nth-child(even) { background: var(--alt); }
 .row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; color: var(--ink); text-decoration: none; }
