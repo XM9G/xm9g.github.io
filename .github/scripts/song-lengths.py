@@ -146,9 +146,26 @@ def short(title):
     return plain(re.sub(r'\s-\s(single|ep)$', '', re.sub(r'[(\[][^)\]]*[)\]]', ' ', title), flags=re.I))
 
 
+EXTRAS = r'\b(demo|live|remix|mix|mono|stereo|version|instrumental|session|alternate|outtake|rough|take|acoustic|edit|rehearsal)s?\b'
+
+
+def songs(tracks):
+    """[title, seconds] for each, with a 1 after the ones on discs of demos, remixes and repeats."""
+    out, before = [], set()
+    for disc in sorted({t.get('disk_number', 1) for t in tracks}):
+        these = [t for t in tracks if t.get('disk_number', 1) == disc]
+        extra = [t for t in these if short(t['title']) in before or re.search(r'(\(|\[|\s-\s).*' + EXTRAS, t['title'], re.I)]
+        bonus = bool(before) and len(extra) * 2 >= len(these)
+        out += [[t['title'], t['duration'], *([1] if bonus else [])] for t in these]
+        before |= {short(t['title']) for t in these}
+    return out
+
+
 def track_list(album):
-    """[[title, seconds], ...] in order, from the edition that has the most of what was played."""
-    title, artists = album['title'], album['artists']
+    """The songs in order, from the edition that has the most of what was played."""
+    artists = album['artists']
+    # "The Cure: Greatest Hits" is just Greatest Hits on Deezer
+    title = re.sub(rf'^{re.escape(artists[0])}\s*[:-]\s+', '', album['title'], flags=re.I)
     searches = dict.fromkeys(f'{artists[0]} {t}' for t in (title, short(title)))
     found = {}
     for query in searches:
@@ -161,7 +178,7 @@ def track_list(album):
         tracks = (get(f'https://api.deezer.com/album/{d["id"]}/tracks?limit=500') or {}).get('data', [])
         if tracks:
             has = sum(any(same_title(p, t['title']) for t in tracks) for p in album['played'])
-            options.append((-has, len(tracks), [[t['title'], t['duration']] for t in tracks]))
+            options.append((-has, len(tracks), songs(tracks)))
     return min(options, key=lambda o: o[:2])[2] if options else []
 
 

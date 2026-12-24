@@ -148,7 +148,7 @@ const gotLengths = fetch('lengths.json').then(r => r.ok ? r.json() : {}).then(l 
 // Deezer's covers for songs Maloja has no album for, from the same job
 let COVERS = {};
 const gotCovers = fetch('covers.json').then(r => r.ok ? r.json() : {}).then(c => { COVERS = c; }).catch(() => { });
-// every album's full track list from Deezer, as [title, seconds], from the same job
+// every album's full track list from Deezer, as [title, seconds, 1 if it's on a bonus disc], from the same job
 let ALBUMS = {};
 const gotAlbums = fetch('albums.json').then(r => r.ok ? r.json() : {}).then(a => { ALBUMS = a; }).catch(() => { });
 const songLength = t => t.length || LENGTHS[t.key] || 0;
@@ -1008,20 +1008,34 @@ function bare(title) {
     }
     return bares.get(title);
 }
-// is this one of the album's songs? The same song by the same artist counts wherever it was played from
+const loose = title => bare(title.replace(/[([][^)\]]*[)\]]/g, ' ').replace(/^the /i, ''));
+/* Which of the album's songs each track in Maloja is, by its place in DB.tracks.
+   The same song by the same artist counts wherever it was played from. */
 function onAlbum(key) {
-    const by = new Set((albumInfo(key) || { artists: [] }).artists);
-    return t => !!t.album && t.album.key === key || t.artists.some(a => by.has(a));
+    const names = new Set(ALBUMS[key].map(x => bare(x[0]))), by = new Set((albumInfo(key) || { artists: [] }).artists);
+    const out = new Map(), odd = [];
+    DB.tracks.forEach((t, i) => {
+        const here = !!t.album && t.album.key === key;
+        if (!here && !t.artists.some(a => by.has(a))) return;
+        if (names.has(bare(t.title))) out.set(i, bare(t.title));
+        else if (here) odd.push(i);
+    });
+    // (Live) for (Live 2007), or a missing The, as long as only one song it could be is left
+    const taken = new Set(out.values());
+    odd.forEach(i => {
+        const could = [...new Set(ALBUMS[key].filter(x => loose(x[0]) === loose(DB.tracks[i].title)).map(x => bare(x[0])))].filter(n => !taken.has(n));
+        if (could.length === 1) out.set(i, could[0]);
+    });
+    return out;
 }
 
 const SKIPPED = 31; // seconds; players don't send songs this short, so they can't count against a listen
 /* How many times an album was played from first song to last with nothing else in between,
    and the most of it played in order in one go. Playing a song again before moving on is fine. */
 function rightThrough(key) {
-    const list = (ALBUMS[key] || []).map(([title, sec]) => [bare(title), sec]);
+    const list = (ALBUMS[key] || []).filter(x => !x[2]).map(([title, sec]) => [bare(title), sec]);
     if (list.length < 3) return null;
-    const names = new Set(list.map(x => x[0])), belongs = onAlbum(key);
-    const fits = new Map(DB.tracks.map((t, i) => [i, bare(t.title)]).filter(([i, name]) => names.has(name) && belongs(DB.tracks[i])));
+    const fits = onAlbum(key);
     const from = (start, at) => { // follows the album on from play start, which is song at
         let next = at + 1, i = start + 1, songs = 1;
         for (; next < list.length; i++) {
@@ -1032,53 +1046,64 @@ function rightThrough(key) {
             if (to < list.length && list[to][0] === name) { songs += to - next + 1; next = to + 1; }
             else if (name !== list[next - 1][0]) break;
         }
-        while (next < list.length && list[next][1] < SKIPPED) { next++; songs++; }
-        return { next, end: i, songs };
+        const done = list.slice(next).every(x => x[1] < SKIPPED);
+        return { done, end: i, songs };
     };
-    let first = 0, times = 0, most = 0;
+    let first = 0, most = 0;
     while (first < list.length - 1 && list[first][1] < SKIPPED) first++;
-    const ends = [];
+    const ends = new Map(); // where each listen ended, and where it began
     for (let i = 0; i < DB.refs.length; i++) {
         const name = fits.get(DB.refs[i]);
         if (name === undefined) continue;
         for (let at = 0; at < list.length; at++) {
             if (list[at][0] !== name) continue;
-            const run = from(i, at), whole = at <= first && run.next === list.length;
+            const run = from(i, at), whole = at <= first && run.done;
             most = Math.max(most, whole ? list.length : run.songs);
             // starting the first song twice is still one listen
-            if (whole && !ends.includes(run.end)) { times++; ends.push(run.end); }
+            if (whole && !ends.has(run.end)) ends.set(run.end, i);
         }
     }
-    return { times, most, of: list.length };
+    return { times: ends.size, starts: [...ends.values()], most, of: list.length };
 }
 
 // the whole album in order, with the songs that haven't been played yet
 function albumTracks(key, played) {
-    const list = ALBUMS[key], belongs = onAlbum(key), simple = `<section><h2>Tracks</h2>${rows('track', played.slice(0, 40))}</section>`;
-    if (!list || !list.length) return simple;
+    const list = ALBUMS[key];
+    if (!list || !list.length) return `<section><h2>Tracks</h2>${rows('track', played.slice(0, 40))}</section>`;
     const all = tally([0, DB.times.length]).track, found = new Map(), used = new Set();
-    DB.tracks.filter(belongs).forEach(t => {
-        if (all.has(t.key)) found.set(bare(t.title), [...(found.get(bare(t.title)) || []), t.key]);
-    });
-    const songs = list.map(([title, sec]) => {
+    onAlbum(key).forEach((name, i) => found.set(name, [...(found.get(name) || []), DB.tracks[i].key].filter(k => all.has(k))));
+    const songs = list.map(([title, sec, bonus], i) => {
         const keys = found.get(bare(title)) || [];
         keys.forEach(k => used.add(k));
-        return { title, sec, key: keys.sort((a, b) => all.get(b) - all.get(a))[0], n: keys.reduce((a, k) => a + all.get(k), 0) };
+        return { title, sec, bonus, no: i + 1, key: keys.sort((a, b) => all.get(b) - all.get(a))[0], n: keys.reduce((a, k) => a + all.get(k), 0) };
     });
-    const max = Math.max(1, ...songs.map(x => x.n)), left = songs.filter(x => !x.n).length;
-    const rest = played.filter(e => !used.has(e.key));
-    const line = (x, i) => {
-        const inside = `<span class="rank">${i + 1}</span><span class="what"><span class="name">${esc(x.title)}</span>${x.n ? `<span class="bar"><i style="width:${(x.n / max * 100).toFixed(1)}%"></i></span>` : ''}</span>
+    const max = Math.max(1, ...songs.map(x => x.n)), rest = played.filter(e => !used.has(e.key));
+    const line = x => {
+        const inside = `<span class="rank">${x.no}</span><span class="what"><span class="name">${esc(x.title)}</span>${x.n ? `<span class="bar"><i style="width:${(x.n / max * 100).toFixed(1)}%"></i></span>` : ''}</span>
             <span class="n">${x.n ? num(x.n) : 'Not played'}${x.sec ? `<small>${minSec(x.sec)}</small>` : ''}</span>`;
         return `<li>${x.n ? `<a class="row" href="${link('track', x.key)}">${inside}</a>` : `<span class="row unplayed">${inside}</span>`}</li>`;
     };
-    return `<section><h2>Tracks</h2><p class="quiet small lead">${left ? `${num(songs.length - left)} of ${num(songs.length)} played, ${num(left)} still to hear.` : `All ${num(songs.length)} played.`}</p><ol class="rows">${songs.map(line).join('')}</ol>
+    const part = some => {
+        const left = some.filter(x => !x.n).length;
+        return `<p class="quiet small lead">${left ? `${num(some.length - left)} of ${num(some.length)} played, ${num(left)} still to hear.` : `All ${num(some.length)} played.`}</p><ol class="rows">${some.map(line).join('')}</ol>`;
+    };
+    const bonus = songs.filter(x => x.bonus);
+    return `<section><h2>Tracks</h2>${part(songs.filter(x => !x.bonus))}
+        ${bonus.length ? `<h3>Bonus songs</h3>${part(bonus)}` : ''}
         ${rest.length ? `<h3>Also played</h3><p class="quiet small lead">Not in this album's track list on Deezer.</p>${rows('track', rest)}` : ''}</section>`;
 }
 function throughLine(key) {
     const r = rightThrough(key);
     if (!r) return '';
     return `<p>${r.times ? `Played right through ${r.times === 1 ? 'once' : r.times === 2 ? 'twice' : `${num(r.times)} times`}` : `Not played right through yet, most in a row ${r.most} of ${r.of}`}</p>`;
+}
+
+// albums played from start to finish in a stretch of plays, most times first
+function wholeAlbums([a, b]) {
+    return ranked(new Map([...tally([0, DB.times.length]).album.keys()].map(key => {
+        const r = rightThrough(key);
+        return [key, r ? r.starts.filter(i => i >= a && i < b).length : 0];
+    }).filter(e => e[1])));
 }
 
 const appleMusic = (type, key) => {
@@ -1333,7 +1358,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catc
         render();
         stamp();
         const early = Object.keys(LENGTHS).length;
-        gotAlbums.then(() => { if (viewOf(location.hash) === 'album') render(true); });
+        gotAlbums.then(() => { if (['album', 'advanced'].includes(viewOf(location.hash))) render(true); });
         gotLengths.then(() => { if (!early && scrollY < 200 && viewOf(location.hash) !== 'plays') render(true); });
     }
     sync();
