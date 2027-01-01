@@ -166,6 +166,8 @@ h2 {
 
 /* gold, platinum and diamond, in Maloja's colours */
 .gold { --cert: 255, 215, 0; }
+.silver { --cert: 200, 204, 210; }
+.bronze { --cert: 214, 139, 74; }
 .platinum { --cert: 229, 228, 226; }
 .diamond { --cert: 103, 161, 253; }
 .title { display: flex; align-items: center; }
@@ -175,6 +177,11 @@ h2 {
 .cover .cert { position: absolute; top: 6px; right: 6px; margin: 0; }
 .cover .cert svg { width: 26px; height: 26px; filter: drop-shadow(0 1px 2px #000); }
 .hero.gold, .hero.platinum, .hero.diamond { border-color: rgb(var(--cert)); background: linear-gradient(135deg, rgba(var(--cert), .3), transparent 45%), var(--panel); }
+.hero .honours { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin-top: 8px; }
+.medal { padding: 2px 8px; border-radius: 3px; background: rgb(var(--cert)); color: #111; font-size: .88rem; font-weight: 700; text-decoration: none; }
+.medal:hover { text-decoration: underline; }
+.weeks { display: inline-flex; align-items: center; gap: 5px; }
+.weeks svg { width: 18px; height: 18px; fill: #ffd700; stroke: none; }
 .hero .award { display: inline-flex; align-items: center; gap: 7px; margin-top: 8px; font-weight: 700; color: rgb(var(--cert)); }
 .award svg { width: 20px; height: 20px; }
 .next { margin-top: 10px; max-width: 260px; font-size: .84rem; color: var(--soft); }

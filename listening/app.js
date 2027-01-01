@@ -347,6 +347,33 @@ function certProgress(type, key, n) {
     return badge + (next ? `<div class="next ${CERTS[level]}"><span class="bar"><i style="width:${(n / next * 100).toFixed(1)}%"></i></span>${plays(next - n)} to ${CERTS[level]}</div>` : '');
 }
 
+/* ---------- yearly medals and weeks at number one ----------
+   As in Maloja, only years and weeks that have finished count. */
+
+const MEDALS = ['gold', 'silver', 'bronze'];
+let honours = { upTo: 0 };
+function honoursOf(type, key) {
+    const week = +period('week').from;
+    if (honours.db !== DB || honours.len !== DB.times.length || honours.upTo !== week) {
+        honours = { db: DB, len: DB.times.length, upTo: week, medals: new Map(), weeks: new Map() };
+        const each = (kind, give) => {
+            for (let p = period(kind, midnight(playDate(0))); p.to <= new Date(); p = period(kind, p.to)) {
+                const chart = tally(range(p.from, p.to));
+                ['artist', 'album', 'track'].forEach(t => ranked(chart[t]).filter(e => e.rank <= 3).forEach(e => give(`${t}/${e.key}`, e.rank, p)));
+            }
+        };
+        each('year', (id, rank, p) => honours.medals.set(id, [...(honours.medals.get(id) || []), [p.from.getFullYear(), rank]]));
+        each('week', (id, rank) => { if (rank === 1) honours.weeks.set(id, (honours.weeks.get(id) || 0) + 1); });
+    }
+    return { medals: honours.medals.get(`${type}/${key}`) || [], weeks: honours.weeks.get(`${type}/${key}`) || 0 };
+}
+function honoursLine(type, key) {
+    const { medals, weeks } = honoursOf(type, key);
+    if (!medals.length && !weeks) return '';
+    return `<p class="honours">${medals.map(([year, rank]) => `<a class="medal ${MEDALS[rank - 1]}" href="#/charts/${type}?p=year&d=${year}-01-01" title="No. ${rank} ${type} of ${year}" aria-label="No. ${rank} ${type} of ${year}">${year}</a>`).join('')}
+        ${weeks ? `<span class="weeks"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 6.3 6.8.8-5 4.7 1.3 6.8-6-3.4-6 3.4 1.3-6.8-5-4.7 6.8-.8z"/></svg>${many(weeks, 'week')} at No. 1</span>` : ''}</p>`;
+}
+
 /* ---------- small pieces of markup ---------- */
 
 const initials = s => s.replace(/[^\p{L}\p{N} ]/gu, '').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase();
@@ -986,7 +1013,7 @@ function detail(type, key) {
     <div class="hero ${certOf(type, key) || ''}">${art(type, key, 'huge')}<div><h1>${esc(nameOf(type, key))}</h1><p>${sub}</p>
         <p class="total"><strong>${num(at.length)}</strong> ${at.length === 1 ? 'play' : 'plays'}</p>
         ${long ? `<p>${minSec(long)} long</p>` : ''}${time ? `<p>About ${duration(time)} of listening</p>` : ''}
-        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}${type === 'album' ? throughLine(key) : ''}${certProgress(type, key, at.length)}
+        ${place ? `<p>No. ${num(place.rank)} of all ${word}</p>` : ''}${type === 'album' ? throughLine(key) : ''}${honoursLine(type, key)}${certProgress(type, key, at.length)}
         <a class="button" href="${esc(appleMusic(type, key))}" target="_blank" rel="noopener">Find in Apple Music</a></div></div>
     <dl class="figures dates"><div><dt>First played</dt><dd>${longDate(first)}</dd></div><div><dt>Last played</dt><dd>${longDate(last)}</dd></div></dl>
     <section><h2>Plays over time</h2>${columns(cols, `Most plays ${best.full} (${num(best.n)}).`)}</section>
