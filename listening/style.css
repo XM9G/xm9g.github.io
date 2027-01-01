@@ -235,6 +235,8 @@ h2 {
 .row .name { color: var(--link); }
 .row:hover { background: var(--head); }
 .row:hover .name { text-decoration: underline; }
+.day-row .what .by { white-space: normal; }
+.day-row .art { width: 62px; }
 .rank { width: 30px; flex: none; text-align: center; font-size: .92rem; }
 .rank small { display: block; font-size: .7rem; line-height: 1.2; white-space: nowrap; }
 .rank small:not([class]) { color: var(--soft); }
