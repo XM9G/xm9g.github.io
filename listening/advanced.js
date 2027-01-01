@@ -411,6 +411,7 @@ function advanced(p) {
     return `${periodBar(p, 'advanced')}
     <nav class="jump" aria-label="On this page">${[['facts', 'Facts'], ['time', 'Time'], ['music', 'Music'], ['shares', 'Shares'], ['sessions', 'Sessions'], ['tables', 'Tables']].map(([k, l]) => `<button type="button" class="button" data-jump="a-${k}">${l}</button>`).join('')}</nav>
     ${summary}
+    ${p.type === 'all' ? onThisDay() : ''}
     <section><h2>Look anything up</h2><input type="search" id="lookup" placeholder="Artist, track or album" aria-label="Look up an artist, track or album" value="${esc(adv.find)}" autocomplete="off"><div id="found">${lookUp()}</div></section>
     <div class="two"><div>${box('Fun facts', funFacts)}${box('Patterns', patterns)}${box('Badges', `<ul class="badges">${badges.map(b => `<li><b>${b[1]}</b>${b[2]}</li>`).join('')}</ul>`)}</div><div>${box('More fun facts', moreFacts)}</div></div>
 

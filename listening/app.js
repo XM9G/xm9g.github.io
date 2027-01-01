@@ -744,6 +744,34 @@ main.addEventListener('click', e => {
     $('#forgotten').innerHTML = forgottenBody();
 });
 
+/* ---------- on this day: the same date one to three months back, and in every year before ---------- */
+
+function sameDays(now = new Date()) {
+    const first = midnight(playDate(0)), out = [];
+    const add = (months, label) => {
+        const d = new Date(now.getFullYear(), now.getMonth() - months, now.getDate());
+        if (d.getDate() !== now.getDate() || d < first) return; // there is no 31 November
+        const r = range(d, plusDays(d, 1));
+        if (r[1] > r[0]) out.push({ d, r, label });
+    };
+    for (let y = 1; now.getFullYear() - y >= first.getFullYear(); y++) add(12 * y, y === 1 ? 'A year ago' : `${y} years ago`);
+    add(1, 'A month ago'); add(2, '2 months ago'); add(3, '3 months ago');
+    return out;
+}
+function onThisDay() {
+    const days = sameDays();
+    if (!days.length) return '';
+    return `<section><h2>On this day</h2><ol class="rows">${days.map(({ d, r, label }) => {
+        const t = tally(r), song = ranked(t.track)[0], artist = ranked(t.artist)[0];
+        const found = ranked(new Map([...firstPlays()].filter(([, i]) => i >= r[0] && i < r[1]).map(([name]) => [name, t.artist.get(name) || 0])))[0];
+        // one play each says nothing about what the day was like
+        const top = song.n > 1 ? `Most played ${nameOf('track', song.key)}, ${num(song.n)} times` : `Including ${nameOf('track', song.key)}`;
+        return `<li><a class="row day-row" href="#/overview?p=day&d=${ymd(d)}">${art('track', song.key)}
+            <span class="what"><span class="by">${label}, ${longDate(d)}</span><span class="name">${artist.n * 2 > r[1] - r[0] ? 'Mostly ' : ''}${esc(artist.key)}</span><span class="by">${esc(top)}</span>${found ? `<span class="by">First heard ${esc(found.key)}</span>` : ''}</span>
+            <span class="n">${num(r[1] - r[0])}<small>${r[1] - r[0] === 1 ? 'play' : 'plays'}</small></span></a></li>`;
+    }).join('')}</ol></section>`;
+}
+
 function overview() {
     const p = current(), r = range(p.from, p.to), now = tally(r);
     const pr = previousRange(p), before = pr && tally(pr.range);
