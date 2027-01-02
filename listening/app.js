@@ -642,9 +642,9 @@ function say(cell) {
 }
 
 // Split a stretch of time into days, months or years depending on how long it is
-function buckets(from, to, indexes, mostDays = 62) {
+function buckets(from, to, indexes) {
     const days = Math.round((to - from) / DAY);
-    const unit = days <= mostDays ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
+    const unit = days <= 62 ? 'day' : days <= 366 * 3 + 31 ? 'month' : 'year';
     const cols = [], at = new Map();
     let d = unit === 'day' ? midnight(from) : new Date(from.getFullYear(), unit === 'month' ? from.getMonth() : 0, 1);
     const keyOf = x => unit === 'day' ? ymd(x) : unit === 'month' ? ymd(x).slice(0, 7) : ymd(x).slice(0, 4);
@@ -654,13 +654,11 @@ function buckets(from, to, indexes, mostDays = 62) {
         const c = { n: 0 };
         if (unit === 'day') {
             c.full = `on ${DAYS[weekday(d)]} ${longDate(d)}`;
-            // over a few months, only name the months
-            if (days > 62) c.tick = dd === 1 || !cols.length && plusDays(d, 10).getMonth() === mm ? MONTHS[mm].slice(0, 3) : '';
-            else c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
+            c.tick = count ? DAYS[weekday(d)].slice(0, 3) : dd === 1 || dd % 5 === 0 && dd < 30 ? dd : '';
             c.href = `#/plays?day=${key}`; c.go = 'See them';
         } else if (unit === 'month') {
             c.full = `in ${MONTHS[mm]} ${yy}`;
-            c.tick = days > 370 ? (mm === 0 ? yy : '') : MONTHS[mm][0];
+            c.tick = days > 370 ? (mm === 0 ? yy : '') : MONTHS[mm].slice(0, days > 250 ? 1 : 3);
             c.href = `#/overview?p=month&d=${key}-01`; c.go = 'Open month';
         } else {
             c.full = `in ${yy}`; c.tick = yy;
@@ -786,7 +784,7 @@ function overview() {
         ${t.album ? `<span class="quiet">${esc(t.album.title)}</span>` : ''}${lengthOf(last) ? `<span class="quiet">${minSec(lengthOf(last))} long</span>` : ''}${source(last)}<span class="gone" id="gone" ${nowPlaying() ? '' : 'hidden'}><i style="width:${played()}%"></i></span></span></a>`;
     if (!now.plays) return latest + periodBar(p, 'overview') + '<p class="quiet">Nothing played in this stretch.</p>';
 
-    const { cols } = p.type === 'day' ? hourCols(p.from, span(...r)) : buckets(p.from, p.to, span(...r), p.type === 'all' ? 366 : 62);
+    const { cols } = p.type === 'day' ? hourCols(p.from, span(...r)) : buckets(p.from, p.to, span(...r));
     const days = Math.max(1, Math.round((Math.min(p.to, plusDays(midnight(new Date()), 1)) - Math.max(p.from, midnight(playDate(0)))) / DAY));
     const best = cols.reduce((a, b) => b.n > a.n ? b : a);
     const timeBefore = before && listened(before.seconds, before.timed, before.plays);
